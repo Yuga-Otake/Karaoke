@@ -105,27 +105,34 @@ function Library({ songs, onPlay, onEdit, onDelete, onNew }: {
         </div>
       )}
 
-      <div className="vt-sub-title">曲リスト</div>
-      <div className="vt-menu">
-        {songs.map(s => {
-          const best = s.history?.length ? Math.max(...s.history.map(h => h.score)) : null
-          const last = s.history?.[0]?.score
-          return (
-            <div key={s.id} className="sp-song">
-              <button className="sp-song-main" onClick={() => onPlay(s)}>
-                <span className="vt-menu-label">{s.title || '（無題）'}</span>
-                <span className="vt-menu-desc">
-                  {s.sample ? 'サンプル ・ ' : ''}{s.bpm} BPM
-                  {best !== null && <> ・ ベスト <b style={{ color: scoreColor(best) }}>{best}</b> ・ 前回 {last}</>}
-                </span>
-              </button>
-              {!s.sample && <button className="sp-icon" title="編集" onClick={() => onEdit(s)}>✏️</button>}
-              {!s.sample && <button className="sp-icon" title="削除" onClick={() => onDelete(s)}>🗑</button>}
-              <button className="sp-icon go" onClick={() => onPlay(s)}>▶</button>
-            </div>
-          )
-        })}
-      </div>
+      {([
+        ['マイ曲', songs.filter(s => !s.sample)],
+        ['クラシック（パブリックドメイン）', songs.filter(s => s.sample && s.category === 'classic')],
+        ['民謡・童謡・賛美歌', songs.filter(s => s.sample && s.category !== 'classic')],
+      ] as [string, Song[]][]).filter(([, list]) => list.length > 0).map(([heading, list]) => (
+        <div key={heading} className="vt-menu">
+          <div className="vt-sub-title">{heading}</div>
+          {list.map(s => {
+            const best = s.history?.length ? Math.max(...s.history.map(h => h.score)) : null
+            const last = s.history?.[0]?.score
+            return (
+              <div key={s.id} className="sp-song">
+                <button className="sp-song-main" onClick={() => onPlay(s)}>
+                  <span className="vt-menu-label">{s.title || '（無題）'}</span>
+                  {s.note && <span className="vt-menu-desc">{s.note}</span>}
+                  <span className="vt-menu-desc">
+                    {s.bpm} BPM
+                    {best !== null && <> ・ ベスト <b style={{ color: scoreColor(best) }}>{best}</b> ・ 前回 {last}</>}
+                  </span>
+                </button>
+                {!s.sample && <button className="sp-icon" title="編集" onClick={() => onEdit(s)}>✏️</button>}
+                {!s.sample && <button className="sp-icon" title="削除" onClick={() => onDelete(s)}>🗑</button>}
+                <button className="sp-icon go" onClick={() => onPlay(s)}>▶</button>
+              </div>
+            )
+          })}
+        </div>
+      ))}
       <div className="vt-legend">
         ✱ MIDIファイルは「曲名 MIDI」で検索すると見つかることがあります。読み込んだ曲はこの端末にだけ保存されます。
       </div>

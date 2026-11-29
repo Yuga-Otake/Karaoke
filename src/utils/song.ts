@@ -17,6 +17,8 @@ export interface Song {
   text: string             // melody in ドレミ notation (source of truth for editing)
   lyrics: string
   sample?: boolean
+  category?: 'classic' | 'folk'
+  note?: string            // short description shown in the list
   history?: { date: string; score: number; from: number; to: number }[]
 }
 
@@ -237,20 +239,107 @@ export function parseMidi(buf: ArrayBuffer): MidiImport {
 
 // ─── Library (localStorage) ──────────────────────────────────────────────────
 
+// All samples are public domain (composers died long ago; folk / traditional songs).
+// Only lyrics that are themselves public domain are included.
 export const SAMPLE_SONGS: Song[] = [
+  // ── Classical ──
   {
-    id: 'sample-twinkle', sample: true, title: 'きらきら星（フランス民謡）', bpm: 96, beatsPerBar: 4,
+    id: 'sample-joy', sample: true, category: 'classic', bpm: 104, beatsPerBar: 4,
+    title: '交響曲第9番 第4楽章「歓喜の歌」（ベートーヴェン）',
+    note: '順次進行が中心。最初の1曲におすすめ',
+    text: 'ミ ミ ファ ソ | ソ ファ ミ レ | ド ド レ ミ | ミ1.5 レ0.5 レ2 | ミ ミ ファ ソ | ソ ファ ミ レ | ド ド レ ミ | レ1.5 ド0.5 ド2',
+    lyrics: '',
+  },
+  {
+    id: 'sample-fate', sample: true, category: 'classic', bpm: 108, beatsPerBar: 2,
+    title: '交響曲第5番「運命」第1楽章（ベートーヴェン）',
+    note: '「ジャジャジャジャーン」。長い音をまっすぐ保つ練習に',
+    text: '休0.5 ソ0.5 ソ0.5 ソ0.5 | ミb4 | 休0.5 ファ0.5 ファ0.5 ファ0.5 | レ6',
+    lyrics: '',
+  },
+  {
+    id: 'sample-elise', sample: true, category: 'classic', bpm: 120, beatsPerBar: 3,
+    title: 'エリーゼのために（ベートーヴェン）',
+    note: '半音の行き来（ミ・レ#）で細かい音程を鍛える',
+    text: '休2 ↑ミ0.5 ↑レ#0.5 | ↑ミ0.5 ↑レ#0.5 ↑ミ0.5 シ0.5 ↑レ0.5 ↑ド0.5 | ラ 休0.5 ド0.5 ミ0.5 ラ0.5 | シ 休0.5 ミ0.5 ソ#0.5 シ0.5 | ↑ド 休0.5 ミ0.5 ↑ミ0.5 ↑レ#0.5 | ↑ミ0.5 ↑レ#0.5 ↑ミ0.5 シ0.5 ↑レ0.5 ↑ド0.5 | ラ 休0.5 ド0.5 ミ0.5 ラ0.5 | シ 休0.5 ミ0.5 ↑ド0.5 シ0.5 | ラ2 休',
+    lyrics: '',
+  },
+  {
+    id: 'sample-nachtmusik', sample: true, category: 'classic', bpm: 120, beatsPerBar: 4,
+    title: 'アイネ・クライネ・ナハトムジーク 第1楽章（モーツァルト）',
+    note: '4度・3度の跳躍をはっきり当てる',
+    text: 'ソ 休0.5 レ0.5 ソ 休0.5 レ0.5 | ソ0.5 レ0.5 ソ0.5 シ0.5 ↑レ2 | ↑ド 休0.5 ラ0.5 ↑ド 休0.5 ラ0.5 | ↑ド0.5 ラ0.5 ファ#0.5 ラ0.5 レ2',
+    lyrics: '',
+  },
+  {
+    id: 'sample-mozart40', sample: true, category: 'classic', bpm: 110, beatsPerBar: 4,
+    title: '交響曲第40番 第1楽章（モーツァルト）',
+    note: '半音の動きと6度の跳躍',
+    text: '休3 ↑ミb0.5 ↑レ0.5 | ↑レ ↑ミb0.5 ↑レ0.5 ↑レ ↑ミb0.5 ↑レ0.5 | ↑レ ↑シb 休 ↑シb0.5 ↑ラ0.5 | ↑ソ ↑ソ0.5 ↑ファ0.5 ↑ミb ↑ミb0.5 ↑レ0.5 | ↑ド ↑ド 休2',
+    lyrics: '',
+  },
+  {
+    id: 'sample-turkish', sample: true, category: 'classic', bpm: 90, beatsPerBar: 2,
+    title: 'トルコ行進曲（モーツァルト）',
+    note: '細かい音符。テンポを落として始めよう',
+    text: '休1 シ0.25 ラ0.25 ソ#0.25 ラ0.25 | ↑ド ↑レ0.25 ↑ド0.25 シ0.25 ↑ド0.25 | ↑ミ ↑ファ0.25 ↑ミ0.25 ↑レ#0.25 ↑ミ0.25 | ↑シ0.25 ↑ラ0.25 ↑ソ#0.25 ↑ラ0.25 ↑シ0.25 ↑ラ0.25 ↑ソ#0.25 ↑ラ0.25 | ↑↑ド2',
+    lyrics: '',
+  },
+  {
+    id: 'sample-newworld', sample: true, category: 'classic', bpm: 60, beatsPerBar: 4,
+    title: '交響曲第9番「新世界より」第2楽章（ドヴォルザーク）',
+    note: '「家路」のメロディ。ゆっくり響きを保って',
+    text: 'ミ1.5 ソ0.5 ソ2 | ミ1.5 レ0.5 ド2 | レ ミ ソ ミ | レ4 | ミ1.5 ソ0.5 ソ2 | ミ1.5 レ0.5 ド2 | レ ミ レ1.5 ド0.5 | ド4',
+    lyrics: '',
+  },
+  {
+    id: 'sample-minuet', sample: true, category: 'classic', bpm: 110, beatsPerBar: 3,
+    title: 'メヌエット ト長調（ペツォールト／伝バッハ）',
+    note: '音階と跳躍がバランスよく入った定番曲',
+    text: '↑レ ソ0.5 ラ0.5 シ0.5 ↑ド0.5 | ↑レ ソ ソ | ↑ミ ↑ド0.5 ↑レ0.5 ↑ミ0.5 ↑ファ#0.5 | ↑ソ ソ ソ | ↑ド ↑レ0.5 ↑ド0.5 シ0.5 ラ0.5 | シ ↑ド0.5 シ0.5 ラ0.5 ソ0.5 | ファ# ソ0.5 ラ0.5 シ0.5 ソ0.5 | ラ3',
+    lyrics: '',
+  },
+  {
+    id: 'sample-morning', sample: true, category: 'classic', bpm: 150, beatsPerBar: 6,
+    title: '組曲「ペール・ギュント」より「朝」（グリーグ）',
+    note: 'ソミレドレミ…の流れるような旋律',
+    text: 'ソ2 ミ1 レ2 ド1 | レ2 ミ1 ソ2 ミ1 | レ2 ド1 レ1 ミ1 レ1 | ミ2 ソ1 ミ2 ソ1 | ラ2 ミ1 ラ2 ソ1 | ミ2 レ1 ド3',
+    lyrics: '',
+  },
+  // ── Folk songs, nursery songs, hymns ──
+  {
+    id: 'sample-twinkle', sample: true, category: 'folk', bpm: 96, beatsPerBar: 4,
+    title: 'きらきら星（フランス民謡／モーツァルト変奏曲の主題）',
+    note: 'いちばんやさしい曲。まずはここから',
     text: 'ド ド ソ ソ | ラ ラ ソ2 | ファ ファ ミ ミ | レ レ ド2 | ソ ソ ファ ファ | ミ ミ レ2 | ソ ソ ファ ファ | ミ ミ レ2 | ド ド ソ ソ | ラ ラ ソ2 | ファ ファ ミ ミ | レ レ ド2',
     lyrics: '',
   },
   {
-    id: 'sample-frog', sample: true, title: 'かえるの合唱（ドイツ民謡）', bpm: 100, beatsPerBar: 4,
+    id: 'sample-frog', sample: true, category: 'folk', bpm: 100, beatsPerBar: 4,
+    title: 'かえるの合唱（ドイツ民謡）',
+    note: '同じ音の連続をそろえる',
     text: 'ド レ ミ ファ | ミ レ ド2 | ミ ファ ソ ラ | ソ ファ ミ2 | ド2 ド2 | ド2 ド2 | ド0.5 ド0.5 レ0.5 レ0.5 ミ0.5 ミ0.5 ファ0.5 ファ0.5 | ミ レ ド2',
     lyrics: '',
   },
   {
-    id: 'sample-joy', sample: true, title: '歓喜の歌（ベートーヴェン）', bpm: 104, beatsPerBar: 4,
-    text: 'ミ ミ ファ ソ | ソ ファ ミ レ | ド ド レ ミ | ミ1.5 レ0.5 レ2 | ミ ミ ファ ソ | ソ ファ ミ レ | ド ド レ ミ | レ1.5 ド0.5 ド2',
+    id: 'sample-sakura', sample: true, category: 'folk', bpm: 72, beatsPerBar: 4,
+    title: 'さくらさくら（日本古謡）',
+    note: '歌詞つき。日本の音階（ミ・ファ・ラ・シ・ド）',
+    text: 'ラ ラ シ2 | ラ ラ シ2 | ラ シ ↑ド シ | ラ シ0.5 ラ0.5 ファ2 | ミ ド ミ ファ | ミ ミ0.5 ド0.5 ↓シ2 | ラ シ ↑ド シ | ラ シ0.5 ラ0.5 ファ2 | ミ ド ミ ファ | ミ ミ0.5 ド0.5 ↓シ2 | ラ ラ シ2 | ラ ラ シ2 | ミ ファ シ0.5 ラ0.5 ファ | ミ4',
+    lyrics: 'さ く ら さ く ら や よ い の そ ら ー は み わ た す か ぎ ー り か す み か く も ー か に お い ぞ い ず ー る い ざ や い ざ や み に ゆ ー か ん',
+  },
+  {
+    id: 'sample-greensleeves', sample: true, category: 'folk', bpm: 150, beatsPerBar: 6,
+    title: 'グリーンスリーブス（イングランド民謡）',
+    note: '短調の6/8拍子。なめらかなレガートで',
+    text: '休5 ラ | ↑ド2 ↑レ ↑ミ1.5 ↑ファ0.5 ↑ミ | ↑レ2 シ ソ1.5 ラ0.5 シ | ↑ド2 ラ ラ1.5 ソ#0.5 ラ | シ2 ソ# ミ2 ラ | ↑ド2 ↑レ ↑ミ1.5 ↑ファ0.5 ↑ミ | ↑レ2 シ ソ1.5 ラ0.5 シ | ↑ド1.5 シ0.5 ラ ソ#1.5 ファ#0.5 ソ# | ラ6',
+    lyrics: '',
+  },
+  {
+    id: 'sample-amazing', sample: true, category: 'folk', bpm: 80, beatsPerBar: 3,
+    title: 'アメイジング・グレイス（賛美歌）',
+    note: 'ゆったり大きく。息を長く使う練習に',
+    text: '休2 レ | ソ2 シ0.5 ソ0.5 | シ2 ラ | ソ2 ミ | レ2 レ | ソ2 シ0.5 ソ0.5 | シ2 ラ | ↑レ2 シ | ↑レ2 シ0.5 ↑レ0.5 | シ2 ソ | レ2 ミ | レ2 レ | ソ2 シ0.5 ソ0.5 | シ2 ラ | ソ3',
     lyrics: '',
   },
 ]
