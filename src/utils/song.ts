@@ -81,27 +81,33 @@ export function splitLyrics(lyrics: string): string[] {
 }
 
 function fmtLen(len: number): string {
-  const r = Math.round(len * 4) / 4
+  const r = Math.max(0.25, Math.round(len * 4) / 4)
   return r === 1 ? '' : String(r)
 }
 
-/** Notes → ドレミ notation, with rests and bar lines. */
+/** Notes → ドレミ notation, with rests and bar lines (times snapped to a 1/4-beat grid so nothing drifts). */
 export function toMelodyText(notes: SongNote[], beatsPerBar: number): string {
+  const q = (x: number) => Math.round(x * 4) / 4
+  const sorted = [...notes].sort((a, b) => a.start - b.start)
   const out: string[] = []
   let t = 0
   let bar = 0
   const barCheck = (at: number) => {
     const b = Math.floor(at / beatsPerBar + 1e-6)
-    if (b > bar && out.length) { out.push('|'); bar = b } else bar = Math.max(bar, b)
+    if (b > bar && out.length) out.push('|')
+    bar = Math.max(bar, b)
   }
-  for (const n of [...notes].sort((a, b) => a.start - b.start)) {
-    if (n.start - t >= 0.25) { barCheck(t); out.push('休' + fmtLen(n.start - t)) }
-    barCheck(n.start)
+  sorted.forEach((n, i) => {
+    const s = Math.max(t, q(n.start))
+    const nextStart = i + 1 < sorted.length ? q(sorted[i + 1].start) : Infinity
+    const e = Math.min(Math.max(q(n.start + n.len), s + 0.25), Math.max(nextStart, s + 0.25))
+    if (s - t >= 0.25) { barCheck(t); out.push('休' + fmtLen(s - t)) }
+    barCheck(s)
     const oct = Math.floor(n.midi / 12) - 5
     const mark = oct > 0 ? '↑'.repeat(oct) : '↓'.repeat(-oct)
-    out.push(mark + PC_TO_NAME[((n.midi % 12) + 12) % 12] + fmtLen(n.len))
-    t = n.start + n.len
-  }
+    out.push(mark + PC_TO_NAME[((n.midi % 12) + 12) % 12] + fmtLen(e - s))
+    t = e
+  })
   return out.join(' ')
 }
 
@@ -144,7 +150,8 @@ export function parseMidi(buf: ArrayBuffer): MidiImport {
 
   let tempo = 500000
   let tempoSet = false
-  let beatsPerBar = 4
+  let tsSet = false
+  let tsNum = 4, tsDen = 4
   type Raw = { midi: number; on: number; off: number }
   const groups = new Map<string, { name: string; notes: Raw[] }>()
 
@@ -169,7 +176,7 @@ export function parseMidi(buf: ArrayBuffer): MidiImport {
         const meta = v.getUint8(p++)
         const l = readVar()
         if (meta === 0x51 && !tempoSet) { tempo = (v.getUint8(p) << 16) | (v.getUint8(p + 1) << 8) | v.getUint8(p + 2); tempoSet = true }
-        if (meta === 0x58) beatsPerBar = v.getUint8(p) || 4
+        if (meta === 0x58 && !tsSet) { tsNum = v.getUint8(p) || 4; tsDen = Math.pow(2, v.getUint8(p + 1)); tsSet = true }
         if (meta === 0x03 && l > 0) {
           const bytes = new Uint8Array(buf, p, l)
           try { trackName = new TextDecoder('shift_jis').decode(bytes).trim() || trackName } catch { /* keep default */ }
@@ -202,21 +209,31 @@ export function parseMidi(buf: ArrayBuffer): MidiImport {
     p = end
   }
 
+  // Beat unit: quarter notes normally; for 3/8, 9/8… count eighth notes so bars stay whole
+  let beatsPerBar = tsNum * 4 / tsDen
+  let unitScale = 1
+  if (!Number.isInteger(beatsPerBar)) { unitScale = tsDen / 4; beatsPerBar = tsNum }
+
   const tracks: MidiTrackCandidate[] = []
   for (const [, g] of groups) {
     if (g.notes.length < 4) continue
     // Skyline: keep the highest note at each onset, cut notes when the next one starts
-    const sorted = g.notes.sort((a, b) => a.on - b.on || b.midi - a.midi)
+    const minLen = 0.15 * ppq / unitScale   // grace notes, trill fragments
+    const sorted = g.notes.filter(n => n.off - n.on >= minLen).sort((a, b) => a.on - b.on || b.midi - a.midi)
     const mono: Raw[] = []
     for (const n of sorted) {
       const last = mono[mono.length - 1]
       if (last && n.on === last.on) continue
-      if (last && last.off > n.on) last.off = n.on
+      if (last && last.off > n.on) {
+        // A lower note starting under a held melody note is accompaniment: keep the melody
+        if (n.midi < last.midi && last.off - n.on > ppq / 4) continue
+        last.off = n.on
+      }
       mono.push({ ...n })
     }
     const notes = mono
-      .map(n => ({ midi: n.midi, start: n.on / ppq, len: (n.off - n.on) / ppq }))
-      .filter(n => n.len >= 1 / 16)
+      .map(n => ({ midi: n.midi, start: n.on / ppq * unitScale, len: (n.off - n.on) / ppq * unitScale }))
+      .filter(n => n.len >= 0.15)   // drop grace notes and trill fragments
     if (notes.length < 4) continue
     // Keep bar alignment but drop leading empty bars
     const shift = Math.floor(notes[0].start / beatsPerBar) * beatsPerBar
@@ -234,7 +251,7 @@ export function parseMidi(buf: ArrayBuffer): MidiImport {
   const score = (t: MidiTrackCandidate) =>
     Math.min(t.notes.length, 200) * (t.avgMidi >= 55 && t.avgMidi <= 84 ? 1 : 0.3) + t.avgMidi
   const guess = tracks.reduce((best, t, i) => score(t) > score(tracks[best]) ? i : best, 0)
-  return { bpm: Math.round(60000000 / tempo), beatsPerBar, tracks, guess }
+  return { bpm: Math.round(60000000 / tempo * unitScale), beatsPerBar, tracks, guess }
 }
 
 // ─── Library (localStorage) ──────────────────────────────────────────────────
@@ -258,17 +275,17 @@ export const SAMPLE_SONGS: Song[] = [
     lyrics: '',
   },
   {
-    id: 'sample-elise', sample: true, category: 'classic', bpm: 120, beatsPerBar: 3,
+    id: 'sample-elise', sample: true, category: 'classic', bpm: 130, beatsPerBar: 3,
     title: 'エリーゼのために（ベートーヴェン）',
-    note: '冒頭部分をくり返しまで。半音の行き来で細かい音程を鍛える',
-    text: '休2 ↑ミ0.5 ↑レ#0.5 | ↑ミ0.5 ↑レ#0.5 ↑ミ0.5 シ0.5 ↑レ0.5 ↑ド0.5 | ラ 休0.5 ド0.5 ミ0.5 ラ0.5 | シ 休0.5 ミ0.5 ソ#0.5 シ0.5 | ↑ド 休0.5 ミ0.5 ↑ミ0.5 ↑レ#0.5 | ↑ミ0.5 ↑レ#0.5 ↑ミ0.5 シ0.5 ↑レ0.5 ↑ド0.5 | ラ 休0.5 ド0.5 ミ0.5 ラ0.5 | シ 休0.5 ミ0.5 ↑ド0.5 シ0.5 | ラ 休 ↑ミ0.5 ↑レ#0.5 | ↑ミ0.5 ↑レ#0.5 ↑ミ0.5 シ0.5 ↑レ0.5 ↑ド0.5 | ラ 休0.5 ド0.5 ミ0.5 ラ0.5 | シ 休0.5 ミ0.5 ソ#0.5 シ0.5 | ↑ド 休0.5 ミ0.5 ↑ミ0.5 ↑レ#0.5 | ↑ミ0.5 ↑レ#0.5 ↑ミ0.5 シ0.5 ↑レ0.5 ↑ド0.5 | ラ 休0.5 ド0.5 ミ0.5 ラ0.5 | シ 休0.5 ミ0.5 ↑ド0.5 シ0.5 | ラ2 休',
+    note: '主題→中間部→主題（23小節）。半音で細かい音程を（楽譜: Mutopia Project）',
+    text: '休2 ↑ミ0.5 ↑レ#0.5 | ↑ミ0.5 ↑レ#0.5 ↑ミ0.5 シ0.5 ↑レ0.5 ↑ド0.5 | ラ 休0.5 ド0.5 ミ0.5 ラ0.5 | シ 休0.5 ミ0.5 ソ#0.5 シ0.5 | ↑ド 休0.5 ミ0.5 ↑ミ0.5 ↑レ#0.5 | ↑ミ0.5 ↑レ#0.5 ↑ミ0.5 シ0.5 ↑レ0.5 ↑ド0.5 | ラ 休0.5 ド0.5 ミ0.5 ラ0.5 | シ 休0.5 ミ0.5 ↑ド0.5 シ0.5 | ラ | 休0.5 シ0.5 ↑ド0.5 ↑レ0.5 ↑ミ1.5 | ソ0.5 ↑ファ0.5 ↑ミ0.5 ↑レ1.5 | ファ0.5 ↑ミ0.5 ↑レ0.5 ↑ド1.5 | ミ0.5 ↑レ0.5 ↑ド0.5 シ | 休0.5 ミ0.5 ↑ミ0.5 休 ↑ミ0.5 | ↑↑ミ0.5 休 ↑レ#0.5 ↑ミ | 休0.5 ↑レ#0.5 ↑ミ0.5 ↑レ#0.5 ↑ミ0.5 ↑レ#0.5 | ↑ミ0.5 シ0.5 ↑レ0.5 ↑ド0.5 ラ | 休0.5 ド0.5 ミ0.5 ラ0.5 シ | 休0.5 ミ0.5 ソ#0.5 シ0.5 ↑ド | 休0.5 ミ0.5 ↑ミ0.5 ↑レ#0.5 ↑ミ0.5 ↑レ#0.5 | ↑ミ0.5 シ0.5 ↑レ0.5 ↑ド0.5 ラ | 休0.5 ド0.5 ミ0.5 ラ0.5 シ | 休0.5 ミ0.5 ↑ド0.5 シ0.5 ラ3',
     lyrics: '',
   },
   {
-    id: 'sample-nachtmusik', sample: true, category: 'classic', bpm: 120, beatsPerBar: 4,
+    id: 'sample-nachtmusik', sample: true, category: 'classic', bpm: 132, beatsPerBar: 4,
     title: 'アイネ・クライネ・ナハトムジーク 第1楽章（モーツァルト）',
-    note: '4度・3度の跳躍をはっきり当てる',
-    text: 'ソ 休0.5 レ0.5 ソ 休0.5 レ0.5 | ソ0.5 レ0.5 ソ0.5 シ0.5 ↑レ2 | ↑ド 休0.5 ラ0.5 ↑ド 休0.5 ラ0.5 | ↑ド0.5 ラ0.5 ファ#0.5 ラ0.5 レ2',
+    note: '第1主題からなめらかな経過句まで（18小節）（楽譜: Mutopia Project）',
+    text: '↑ソ 休0.5 ↑レ0.5 ↑ソ 休0.5 ↑レ0.5 | ↑ソ0.5 ↑レ0.5 ↑ソ0.5 ↑シ0.5 ↑↑レ 休 | ↑↑ド 休0.5 ↑ラ0.5 ↑↑ド 休0.5 ↑ラ0.5 | ↑↑ド0.5 ↑ラ0.5 ↑ファ#0.5 ↑ラ0.5 ↑レ 休 | ↑ソ0.5 休0.5 ↑ソ1.5 ↑シ0.5 ↑ラ0.5 ↑ソ0.5 | 休0.5 ↑ファ#0.5 ↑ファ#1.5 ↑ラ0.5 ↑↑ド0.5 ↑ファ#0.5 | ↑ラ0.5 ↑ソ0.5 ↑ソ1.5 ↑シ0.5 ↑ラ0.5 ↑ソ0.5 | 休0.5 ↑ファ#0.5 ↑ファ#1.5 ↑ラ0.5 ↑↑ド0.5 ↑ファ#0.5 | ↑ソ0.5 ↑ソ0.5 ↑ファ#0.5 ↑ミ0.25 ↑ファ#0.25 ↑ソ0.5 ↑ソ0.5 ↑ラ0.5 ↑ソ0.25 ↑ラ0.25 | ↑シ0.5 ↑シ0.5 ↑↑ド0.5 ↑シ0.25 ↑↑ド0.25 ↑↑レ 休 | ↑レ2 ↑ミ2 | ↑レ0.5 休0.5 ↑ド1.5 休0.5 シ1.5 | 休0.5 ラ ソ0.5 ファ#0.5 ミ0.5 ファ#0.5 | ソ0.5 休0.5 ラ0.5 休0.5 シ0.5 休1.5 | ↑レ2 ↑ミ2 | ↑レ0.5 ↑ド0.5 ↑ド0.5 ↑ド0.5 ↑ド0.5 シ0.5 シ0.5 シ0.5 | シ0.5 ラ0.5 ラ0.5 ラ0.5 ソ0.5 ファ#0.5 ミ0.5 ファ#0.5 | ソ4',
     lyrics: '',
   },
   {
@@ -281,15 +298,29 @@ export const SAMPLE_SONGS: Song[] = [
   {
     id: 'sample-turkish', sample: true, category: 'classic', bpm: 90, beatsPerBar: 2,
     title: 'トルコ行進曲（モーツァルト）',
-    note: '細かい音符。テンポを落として始めよう',
-    text: '休1 シ0.25 ラ0.25 ソ#0.25 ラ0.25 | ↑ド ↑レ0.25 ↑ド0.25 シ0.25 ↑ド0.25 | ↑ミ ↑ファ0.25 ↑ミ0.25 ↑レ#0.25 ↑ミ0.25 | ↑シ0.25 ↑ラ0.25 ↑ソ#0.25 ↑ラ0.25 ↑シ0.25 ↑ラ0.25 ↑ソ#0.25 ↑ラ0.25 | ↑↑ド2',
+    note: 'テーマ全体（25小節）。細かい音符はテンポを落として（楽譜: Mutopia Project）',
+    text: '休 シ0.25 ラ0.25 ソ#0.25 ラ0.25 | ↑ド0.5 休0.5 ↑レ0.25 ↑ド0.25 シ0.25 ↑ド0.25 | ↑ミ0.5 休0.5 ↑ファ0.25 ↑ミ0.25 ↑レ#0.25 ↑ミ0.25 | ↑シ0.25 ↑ラ0.25 ↑ソ#0.25 ↑ラ0.25 ↑シ0.25 ↑ラ0.25 ↑ソ#0.25 ↑ラ0.25 | ↑↑ド ↑ラ0.5 ↑↑ド0.5 | ↑シ0.5 ↑ラ0.5 ↑ソ0.5 ↑ラ0.5 | ↑シ0.5 ↑ラ0.5 ↑ソ0.5 ↑ラ0.5 | ↑シ0.5 ↑ラ0.5 ↑ソ0.5 ↑ファ#0.5 | ↑ミ ↑ミ0.5 ↑ファ0.5 | ↑ソ0.5 ↑ソ0.5 ↑ラ0.25 ↑ソ0.25 ↑ファ0.25 ↑ミ0.25 | ↑レ ↑ミ0.5 ↑ファ0.5 | ↑ソ0.5 ↑ソ0.5 ↑ラ0.25 ↑ソ0.25 ↑ファ0.25 ↑ミ0.25 | ↑レ ↑ド0.5 ↑レ0.5 | ↑ミ0.5 ↑ミ0.5 ↑ファ0.25 ↑ミ0.25 ↑レ0.25 ↑ド0.25 | シ ↑ド0.5 ↑レ0.5 | ↑ミ0.5 ↑ミ0.5 ↑ファ0.25 ↑ミ0.25 ↑レ0.25 ↑ド0.25 | シ シ0.25 ラ0.25 ソ#0.25 ラ0.25 | ↑ド0.5 休0.5 ↑レ0.25 ↑ド0.25 シ0.25 ↑ド0.25 | ↑ミ0.5 休0.5 ↑ファ0.25 ↑ミ0.25 ↑レ#0.25 ↑ミ0.25 | ↑シ0.25 ↑ラ0.25 ↑ソ#0.25 ↑ラ0.25 ↑シ0.25 ↑ラ0.25 ↑ソ#0.25 ↑ラ0.25 | ↑↑ド0.5 休0.5 ↑ラ0.5 ↑シ0.5 | ↑↑ド0.5 ↑シ0.5 ↑ラ0.5 ↑ソ#0.5 | ↑ラ0.5 ↑ミ0.5 ↑ファ0.5 ↑レ0.5 | ↑ド シ | ラ2',
     lyrics: '',
   },
   {
-    id: 'sample-newworld', sample: true, category: 'classic', bpm: 60, beatsPerBar: 4,
+    id: 'sample-newworld', sample: true, category: 'classic', bpm: 52, beatsPerBar: 4,
     title: '交響曲第9番「新世界より」第2楽章（ドヴォルザーク）',
-    note: '「家路」のメロディ。ゆっくり響きを保って',
-    text: 'ミ1.5 ソ0.5 ソ2 | ミ1.5 レ0.5 ド2 | レ ミ ソ ミ | レ4 | ミ1.5 ソ0.5 ソ2 | ミ1.5 レ0.5 ド2 | レ ミ レ1.5 ド0.5 | ド4',
+    note: '「家路」の主題全体（12小節・原調）（楽譜: Mutopia Project）',
+    text: 'ファ0.75 ソ#0.25 ソ# ファ0.75 レ#0.25 ド# | レ#0.75 ファ0.25 ソ#0.75 ファ0.25 レ#2 | ファ0.75 ソ#0.25 ソ# ファ0.75 レ#0.25 ド# | レ#0.5 ファ0.5 レ#0.75 ド#0.25 ド#2 | ラ#0.75 ↑ド#0.25 ↑ド# ↑ド0.5 ソ#0.5 ラ# | ラ#0.5 ↑ド#0.5 ↑ド0.5 ソ#0.5 ラ#2 | ラ#0.75 ↑ド#0.25 ↑ド# ↑ド0.5 ソ#0.5 ラ# | ラ#0.5 ↑ド#0.5 ↑ド0.5 ソ#0.5 ラ#2 | ファ0.75 ソ#0.25 ソ# ファ0.5 レ#0.5 ド# | レ#0.75 ファ0.25 ソ#0.75 ファ0.25 レ#2 | ファ0.75 ソ#0.25 ソ# ↑ド#0.75 ↑レ#0.25 ↑ファ | ↑レ#0.75 ↑ド#0.25 ↑レ#0.5 ラ#0.5 ↑ド#2',
+    lyrics: '',
+  },
+  {
+    id: 'sample-beethoven7-2', sample: true, category: 'classic', bpm: 76, beatsPerBar: 2,
+    title: '交響曲第7番 第2楽章（ベートーヴェン）',
+    note: '同音連打の主題と、歌うような対旋律（48小節）（楽譜: Mutopia Project）',
+    text: '↓ミ ↓ミ0.5 ↓ミ0.5 | ↓ミ ↓ミ | ↓ミ ↓ミ0.5 ↓ミ0.5 | ↓ミ ↓ミ | ↓ミ ↓ミ0.5 ↓ファ#0.5 | ↓ソ ↓ソ | ↓ソ ↓ソ0.5 ↓ソ0.5 | ↓ソ 休 | ↓ソ ↓ソ0.5 ↓ラ0.5 | ↓シ ↓シ | ↓ファ# ↓ファ#0.5 ↓ソ#0.5 | ↓ラ ↓ラ | ↓ミ ↓ミ0.5 ↓ミ0.5 | ↓ミ ↓ミ | ↓ミ ↓ファ#0.5 ↓ソ#0.5 | ↓ラ 休 | ↓ソ ↓ソ0.5 ↓ラ0.5 | ↓シ ↓シ | ↓ファ# ↓ファ#0.5 ↓ソ#0.5 | ↓ラ ↓ラ | ↓ミ ↓ミ0.5 ↓ミ0.5 | ↓ミ ↓ミ | ↓ミ ↓ファ#0.5 ↓ソ#0.5 | ↓ラ 休 | ド2 | ↓シ2 | レ1.5 ド0.25 ↓シ0.25 | ↓シ0.5 ド0.5 ド | ド1.5 ド0.25 レ0.25 | レ#0.5 ミ0.5 ミ0.5 ミ0.5 | ファ1.5 ミ0.25 レ0.25 | レ0.5 ミ0.5 ミ | ミ2 | レ#2 | レ0.5 ↓シ0.25 ド#0.25 レ0.5 ミ0.25 レ0.25 | レ0.5 ド#0.5 ド | ド2 | ↓シ ド | レ1.5 ド0.25 ↓シ0.25 | ↓ラ0.5 ↓ラ0.25 ↓シ0.25 ド0.5 ド0.25 レ0.25 | ミ2 | レ#2 | レ0.5 ↓シ0.25 ド#0.25 レ0.5 ミ0.25 レ0.25 | レ0.5 ド#0.5 ド | ド2 | ↓シ ド | レ1.5 ド0.25 ↓シ0.25 | ↓ラ 休1',
+    lyrics: '',
+  },
+  {
+    id: 'sample-beethoven7-1', sample: true, category: 'classic', bpm: 150, beatsPerBar: 3,
+    title: '交響曲第7番 第1楽章（ベートーヴェン）',
+    note: '「タッ・タ・タ」の付点リズムで弾む主題（17小節）（楽譜: Mutopia Project）',
+    text: '↑↑ミ0.75 ↑↑ミ0.25 ↑↑ミ0.5 ↑↑ミ0.75 ↑↑ミ0.25 ↑↑ミ0.5 | ↑↑ミ0.75 ↑↑ミ0.25 ↑↑ミ0.5 ↑↑ミ0.75 ↑↑ミ0.25 ↑↑ミ0.5 | ↑↑ミ0.75 ↑↑ミ0.25 ↑↑ミ0.5 ↑↑ミ0.75 ↑↑ミ0.25 ↑↑ミ0.5 | ↑↑ミ0.75 ↑↑ミ0.25 ↑↑ミ0.5 ↑↑ミ0.75 ↑↑ミ0.25 ↑↑ミ0.5 | ↑↑ミ2.25 ↑↑レ0.25 ↑↑ド#0.5 | ↑↑レ2.25 ↑ファ#0.25 ↑ソ#0.5 | ↑ラ ↑ラ0.5 ↑ラ0.75 ↑シ0.25 ↑↑ド#0.5 | ↑↑ド#0.5 ↑シ1.75 ↑↑ド#0.25 ↑↑レ0.5 | ↑↑ミ2.25 ↑↑レ0.25 ↑↑ド#0.5 | ↑↑レ2.25 ↑ファ#0.25 ↑ソ#0.5 | ↑ラ ↑ラ0.5 ↑ラ0.5 ↑↑ド#0.5 ↑シ0.5 | ↑ラ 休1.5 ↑ラ0.5 | ↑ラ ↑ラ0.5 ↑ラ0.75 ↑↑レ0.25 ↑↑ファ#0.5 | ↑↑ファ#0.5 ↑↑ミ0.5 ↑↑ド#0.5 ↑ラ 休3 | ↑ラ0.5 | ↑ラ0.75 ↑↑レ0.25 ↑ラ0.5 ↑ラ0.75 ↑↑レ0.25 ↑↑ファ#0.5 | ↑↑ファ#0.5 ↑↑ミ0.5 ↑↑ド#0.5 ↑ラ1.5',
     lyrics: '',
   },
   {
@@ -309,8 +340,8 @@ export const SAMPLE_SONGS: Song[] = [
   {
     id: 'sample-canon', sample: true, category: 'classic', bpm: 66, beatsPerBar: 4,
     title: 'カノン（パッヘルベル）',
-    note: '下がっていく長い音。1音ずつ響きを保って',
-    text: '↑ファ#2 ↑ミ2 | ↑レ2 ↑ド#2 | シ2 ラ2 | シ2 ↑ド#2 | ↑レ2 ↑ド#2 | シ2 ラ2 | ソ2 ファ#2 | ソ2 ミ2',
+    note: '長い音の旋律＋8分音符の変奏（楽譜: Mutopia Project）',
+    text: '↑ファ#2 ↑ミ2 | ↑レ2 ↑ド#2 | シ2 ラ2 | シ2 ↑ド#2 | ↑レ2 ↑ド#2 | シ2 ラ2 | ソ2 ファ#2 | ソ2 ミ2 | ↑レ0.5 ↑ド#0.5 ↑レ0.5 レ0.5 ド#0.5 ラ0.5 ミ0.5 ファ#0.5 | レ0.5 ↑レ0.5 ↑ド#0.5 シ0.5 ↑ド#0.5 ファ#0.5 ラ0.5 シ0.5 | ソ0.5 ファ#0.5 ミ0.5 ソ0.5 ファ#0.5 ミ0.5 レ0.5 ↑ド#0.5 | シ0.5 ラ0.5 ソ0.5 ファ#0.5 ミ0.5 ソ0.5 ファ#0.5 ミ0.5 | レ4',
     lyrics: '',
   },
   {
@@ -321,17 +352,17 @@ export const SAMPLE_SONGS: Song[] = [
     lyrics: '',
   },
   {
-    id: 'sample-danube', sample: true, category: 'classic', bpm: 132, beatsPerBar: 3,
+    id: 'sample-danube', sample: true, category: 'classic', bpm: 150, beatsPerBar: 3,
     title: '美しく青きドナウ（J.シュトラウス2世）',
-    note: 'オクターブの跳躍がたくさん。高い音を軽く',
-    text: '休2 レ | レ ファ# ラ | ラ3 | ↑ラ ↑ラ 休 | ↑ファ# ↑ファ# 休 | 休2 レ | レ ファ# ラ | ラ3 | ↑ラ ↑ラ 休 | ↑ソ ↑ソ 休 | 休2 ド# | ド# ミ シ | シ3 | ↑シ ↑シ 休 | ↑ソ ↑ソ 休 | 休2 ド# | ド# ミ シ | シ3 | ↑シ ↑シ 休 | ↑ファ# ↑ファ# 休',
+    note: 'ワルツ主題全体（33小節）。オクターブの跳躍（楽譜: Mutopia Project）',
+    text: 'ド ド ミ | ソ ソ2 | ↑ソ ↑ソ2 | ↑ミ ↑ミ2 | ド ド ミ | ソ ソ2 | ↑ソ ↑ソ2 | ↑ファ ↑ファ2 | ↓シ ↓シ レ | ラ ラ2 | ↑ラ ↑ラ2 | ↑ファ ↑ファ2 | ↓シ ↓シ レ | ラ ラ2 | ↑ラ ↑ラ2 | ↑ミ ↑ミ2 | ド ド ミ | ソ ↑ド2 | ↑↑ド ↑↑ド2 | ↑ソ ↑ソ2 | ド ド ミ | ソ ↑ド2 | ↑↑ド ↑↑ド2 | ↑ラ ↑ラ2 | レ レ ファ | ラ ラ4 | ファ# | ソ ↑ミ4 | ↑ド | ミ ミ2 | レ ラ2 | ソ ド1.5 ↑ド0.5 | ↑ド3',
     lyrics: '',
   },
   {
     id: 'sample-gymnopedie', sample: true, category: 'classic', bpm: 72, beatsPerBar: 3,
     title: 'ジムノペディ第1番（サティ）',
-    note: 'ゆっくり静かに。息のコントロールの練習に',
-    text: '休 ↑ファ# ↑ラ | ↑ソ ↑ファ# ↑ド# | シ ↑ド# ↑レ | ラ3 | ファ#6',
+    note: '最初の2つのフレーズ（35小節）。息のコントロールに（楽譜: Mutopia Project）',
+    text: '休 ↑ファ# ↑ラ | ↑ソ ↑ファ# ↑ド# | シ ↑ド# ↑レ | ラ3 | ファ#12 | 休 ↑ファ# ↑ラ | ↑ソ ↑ファ# ↑ド# | シ ↑ド# ↑レ | ラ3 | ↑ド#3 | ↑ファ#3 | ミ9 | ラ シ ↑ド | ↑ミ ↑レ シ | ↑レ ↑ド シ | ↑レ5 | ↑レ | ↑ミ ↑ファ ↑ソ | ↑ラ ↑ド ↑レ | ↑ミ ↑レ シ | ↑レ5 | ↑レ | ↑ソ3 | ↑ファ#3 | シ ラ シ | ↑ド# ↑レ ↑ミ | ↑ド# ↑レ ↑ミ | ファ#2 ソ | ↑ド3 | ↑レ3',
     lyrics: '',
   },
   {
@@ -344,8 +375,8 @@ export const SAMPLE_SONGS: Song[] = [
   {
     id: 'sample-entertainer', sample: true, category: 'classic', bpm: 76, beatsPerBar: 2,
     title: 'エンターテイナー（ジョプリン）',
-    note: '半音の上行とシンコペーション。リズム感も鍛える',
-    text: '休1.25 レ0.25 レ#0.25 ミ0.25 | ↑ド0.5 ミ0.25 ↑ド0.5 ミ0.25 ↑ド0.5 | ↑ド1.5 ↑ド0.25 ↑レ0.25 | ↑レ#0.25 ↑ミ0.25 ↑ド0.25 ↑レ0.25 ↑ミ0.5 シ0.25 ↑レ0.25 | ↑ド2',
+    note: '前奏＋Aメロ（21小節）。半音とシンコペーション（楽譜: Mutopia Project）',
+    text: '休1.25 ↑↑レ0.25 ↑↑ミ0.25 ↑↑ド0.25 | ↑ラ0.5 ↑シ0.25 ↑ソ0.5 ↑レ0.25 ↑ミ0.25 ↑ド0.25 | ラ0.5 シ0.25 ソ0.5 レ0.25 ミ0.25 ド0.25 | 休2.25 | ↑ソ0.5 レ0.25 レ#0.25 ミ0.25 ↑ド0.5 | ミ0.25 ↑ド0.5 ミ0.25 ↑ド1.5 | ↑↑ド0.25 ↑↑レ0.25 ↑↑レ#0.25 ↑↑ミ0.25 ↑↑ド0.25 ↑↑レ0.25 | ↑↑ミ0.5 ↑シ0.25 ↑↑レ0.5 ↑↑ド1.5 | レ0.25 レ#0.25 ミ0.25 ↑ド0.5 | ミ0.25 ↑ド0.5 ミ0.25 ↑ド1.75 | ↑ラ0.25 ↑ソ0.25 ↑ファ#0.25 ↑ラ0.25 ↑↑ド0.25 | ↑↑ミ0.5 ↑↑レ0.25 ↑↑ド0.25 ↑ラ0.25 ↑↑レ1.5 | レ0.25 レ#0.25 ミ0.25 ↑ド0.5 | ミ0.25 ↑ド0.5 ミ0.25 ↑ド1.5 | ↑↑ド0.25 ↑↑レ0.25 ↑↑レ#0.25 ↑↑ミ0.25 ↑↑ド0.25 ↑↑レ0.25 | ↑↑ミ0.5 ↑シ0.25 ↑↑レ0.5 ↑↑ド1.5 | ↑↑ド0.25 ↑↑レ0.25 ↑↑ミ0.25 ↑↑ド0.25 ↑↑レ0.25 | ↑↑ミ0.5 ↑↑ド0.25 ↑↑レ0.25 ↑↑ド0.25 ↑↑ミ0.25 ↑↑ド0.25 ↑↑レ0.25 | ↑↑ミ0.5 ↑↑ド0.25 ↑↑レ0.25 ↑↑ド0.25 ↑↑ミ0.25 ↑↑ド0.25 ↑↑レ0.25 | ↑↑ミ0.5 ↑シ0.25 ↑↑レ0.5 ↑↑ド1.5 休1.25',
     lyrics: '',
   },
   // ── Folk songs, nursery songs, hymns ──
