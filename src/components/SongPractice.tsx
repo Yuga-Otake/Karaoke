@@ -7,6 +7,7 @@ import { useSongPractice, TimedNote, SongResult, TakeRecording } from '../hooks/
 import { Meter } from '../hooks/useWarmup'
 import { scheduleTone } from '../utils/audioUtils'
 import { saveTake, listTakes, deleteTake } from '../utils/takeStore'
+import { loadMonitor, onMonitorChange } from '../utils/monitor'
 import { VoiceRange, midiName } from '../utils/vocalExercises'
 import { gradeOf } from '../utils/scoring'
 import { scoreColor, useAnimatedCanvas, drawMeter } from './vtShared'
@@ -299,9 +300,9 @@ function PracticeView({ song, range, onBack, onEdit }: {
     const lo = Math.min(...notes.map(n => n.midi)), hi = Math.max(...notes.map(n => n.midi))
     return lo >= range.lo && hi <= range.hi ? 0 : t
   })
-  const [guide, setGuide] = useState(() => {
-    try { return localStorage.getItem('vtEarphones') === '1' } catch { return false }
-  })
+  const [guide, setGuide] = useState(() => loadMonitor().earphones)
+  // follow the earphone setting when it changes
+  useEffect(() => onMonitorChange(m => setGuide(m.earphones)), [])
   const sp = useSongPractice()
   const running = sp.phase === 'countin' || sp.phase === 'sing' || sp.phase === 'listen'
   const beatSec = 60 / (song.bpm * speed)

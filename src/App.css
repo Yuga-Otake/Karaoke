@@ -2716,3 +2716,10 @@ button { font-family: inherit; cursor: pointer; }
 .sp-take-date { color: var(--dim); font-size: 0.72rem; }
 .sp-take-saved { color: var(--green); font-size: 0.75rem; font-weight: 700; }
 .sp-take .sp-icon { height: 2rem; width: 2.2rem; }
+
+/* Earphone mode */
+.vt-ear { display: flex; flex-direction: column; gap: 0.5rem; }
+.vt-ear.on { padding: 0.6rem 0.75rem; border-radius: 0.6rem; background: rgba(0,229,255,.05); border: 1px solid rgba(0,229,255,.25); }
+.vt-ear-row { display: flex; flex-wrap: wrap; gap: 0.9rem; align-items: flex-end; }
+.vt-ear-ctl { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.75rem; color: var(--muted); }
+.vt-ear-ctl input[type=range] { width: 9rem; accent-color: var(--cyan); }

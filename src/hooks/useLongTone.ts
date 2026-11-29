@@ -3,6 +3,7 @@ import { PitchTracker } from '../utils/pitchTracker'
 import { Meter, EMPTY_METER } from './useWarmup'
 import { openMic, scheduleTone } from '../utils/audioUtils'
 import { foldCents, appendLog } from '../utils/vocalExercises'
+import { loadMonitor } from '../utils/monitor'
 
 export type LongTonePhase = 'idle' | 'listen' | 'ready' | 'sing' | 'complete'
 
@@ -130,6 +131,8 @@ export function useLongTone() {
     await new Promise(r => setTimeout(r, 1700))
     if (stopRef.current) return
     setState(prev => ({ ...prev, phase: 'ready' }))
+    // With earphones, keep the reference tone sounding softly while you sustain
+    if (loadMonitor().earphones) scheduleTone(ctx, midi, ctx.currentTime, MAX_SEC + WAIT_LIMIT, 0.14)
 
     const target = 440 * Math.pow(2, (midi - 69) / 12)
     const waitStart = ctx.currentTime
