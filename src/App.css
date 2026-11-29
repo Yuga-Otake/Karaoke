@@ -2585,7 +2585,7 @@ button { font-family: inherit; cursor: pointer; }
 }
 
 .vt-chip.selected { background: rgba(0,229,255,.15); color: var(--cyan); border-color: var(--cyan); }
-.vt-version { float: right; opacity: .6; }
+.vt-version { float: right; background: none; border: none; color: var(--muted); font-size: 0.72rem; text-decoration: underline; padding: 0; }
 .vt-breath-cue {
   text-align: center; font-size: 1.15rem; font-weight: 700;
   padding: 0.7rem; border-radius: 0.6rem;

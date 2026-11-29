@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useMemo, useCallback, MutableRefObject } f
 import { useWarmup, WarmupLive, WarmupMode, RepResult, WarmupState, targetAt, Meter } from '../hooks/useWarmup'
 import { Sensitivity, SENSITIVITY_LABEL, loadSensitivity, saveSensitivity } from '../utils/pitchTracker'
 import { useBreath, BreathLive, BreathResult } from '../hooks/useBreath'
-import { BUILD_ID } from '../utils/autoUpdate'
+import { buildLabel, checkForUpdate } from '../utils/autoUpdate'
 import {
   DAILY_STAGES, Stage, planWarmup, longToneMidi, adaptiveTargets, estimateMinutes,
 } from '../utils/dailyRoutine'
@@ -17,6 +17,20 @@ import { scoreColor, useAnimatedCanvas, drawMeter } from './vtShared'
 import { SongPractice } from './SongPractice'
 
 type Sub = 'routine' | 'menu' | 'warmup' | 'longtone' | 'breath' | 'song'
+
+function VersionButton() {
+  const [msg, setMsg] = useState<string | null>(null)
+  const run = async () => {
+    setMsg('確認中…')
+    const r = await checkForUpdate(true)
+    setMsg(r === 'reloading' ? '新しい版に更新します…' : r === 'latest' ? '✓ 最新版です' : '⚠ 接続できませんでした')
+  }
+  return (
+    <button className="vt-version" onClick={run} title="タップで最新版を確認">
+      {msg ?? `版 ${buildLabel()} ・ 更新を確認`}
+    </button>
+  )
+}
 
 function MicSensitivity() {
   const [sens, setSens] = useState<Sensitivity>(() => loadSensitivity())
@@ -1045,7 +1059,7 @@ export function VoiceTraining() {
       {sub === 'longtone' && <LongTonePanel range={range} setRange={setRange} />}
       {sub === 'breath' && <BreathPanel />}
       {sub === 'song' && <SongPractice range={range} />}
-      <div className="vt-footnote">✱ 声がかすれる・喉が痛いときは無理をせず休みましょう。イヤホンを使うと検出精度が上がります。<span className="vt-version">ver {BUILD_ID}</span></div>
+      <div className="vt-footnote">✱ 声がかすれる・喉が痛いときは無理をせず休みましょう。イヤホンを使うと検出精度が上がります。<VersionButton /></div>
     </div>
   )
 }
