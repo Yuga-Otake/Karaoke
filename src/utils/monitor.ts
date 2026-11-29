@@ -90,8 +90,15 @@ export function attachMonitor(ctx: AudioContext, source: MediaStreamAudioSourceN
   limiter.ratio.value = 12
   dry.gain.value = 0
   wet.gain.value = 0
-  source.connect(dry).connect(limiter)
-  source.connect(verb).connect(wet).connect(limiter)
+  // Mics often arrive as "stereo" with the voice only in the left channel.
+  // Take that channel as mono; mono is played equally in both ears.
+  const mono = ctx.createGain()
+  mono.channelCount = 1
+  mono.channelCountMode = 'explicit'
+  mono.channelInterpretation = 'discrete'
+  source.connect(mono)
+  mono.connect(dry).connect(limiter)
+  mono.connect(verb).connect(wet).connect(limiter)
   limiter.connect(ctx.destination)
   const ch: Chain = { ctx, dry, wet }
   active.add(ch)
