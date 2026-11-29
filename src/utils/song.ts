@@ -306,6 +306,48 @@ export const SAMPLE_SONGS: Song[] = [
     text: 'ソ2 ミ1 レ2 ド1 | レ2 ミ1 ソ2 ミ1 | レ2 ド1 レ1 ミ1 レ1 | ミ2 ソ1 ミ2 ソ1 | ラ2 ミ1 ラ2 ソ1 | ミ2 レ1 ド3',
     lyrics: '',
   },
+  {
+    id: 'sample-canon', sample: true, category: 'classic', bpm: 66, beatsPerBar: 4,
+    title: 'カノン（パッヘルベル）',
+    note: '下がっていく長い音。1音ずつ響きを保って',
+    text: '↑ファ#2 ↑ミ2 | ↑レ2 ↑ド#2 | シ2 ラ2 | シ2 ↑ド#2 | ↑レ2 ↑ド#2 | シ2 ラ2 | ソ2 ファ#2 | ソ2 ミ2',
+    lyrics: '',
+  },
+  {
+    id: 'sample-jesu', sample: true, category: 'classic', bpm: 150, beatsPerBar: 9,
+    title: '主よ、人の望みの喜びよ（バッハ）',
+    note: '3連の流れるような旋律。音の粒をそろえる',
+    text: 'ソ ラ シ ↑レ ↑ド ↑ド ↑ミ ↑レ ↑レ | ↑ソ ↑ファ# ↑ソ ↑レ シ ソ ラ シ ↑ド | ↑レ ↑ミ ↑レ ↑ド シ ラ シ ソ ファ# | ソ ラ レ ファ# ラ ↑ド シ ラ シ',
+    lyrics: '',
+  },
+  {
+    id: 'sample-danube', sample: true, category: 'classic', bpm: 132, beatsPerBar: 3,
+    title: '美しく青きドナウ（J.シュトラウス2世）',
+    note: 'オクターブの跳躍がたくさん。高い音を軽く',
+    text: '休2 レ | レ ファ# ラ | ラ3 | ↑ラ ↑ラ 休 | ↑ファ# ↑ファ# 休 | 休2 レ | レ ファ# ラ | ラ3 | ↑ラ ↑ラ 休 | ↑ソ ↑ソ 休 | 休2 ド# | ド# ミ シ | シ3 | ↑シ ↑シ 休 | ↑ソ ↑ソ 休 | 休2 ド# | ド# ミ シ | シ3 | ↑シ ↑シ 休 | ↑ファ# ↑ファ# 休',
+    lyrics: '',
+  },
+  {
+    id: 'sample-gymnopedie', sample: true, category: 'classic', bpm: 72, beatsPerBar: 3,
+    title: 'ジムノペディ第1番（サティ）',
+    note: 'ゆっくり静かに。息のコントロールの練習に',
+    text: '休 ↑ファ# ↑ラ | ↑ソ ↑ファ# ↑ド# | シ ↑ド# ↑レ | ラ3 | ファ#6',
+    lyrics: '',
+  },
+  {
+    id: 'sample-surprise', sample: true, category: 'classic', bpm: 96, beatsPerBar: 2,
+    title: '交響曲第94番「驚愕」第2楽章（ハイドン）',
+    note: 'ドミソの分散和音。同じ音を2回ずつ正確に',
+    text: 'ド0.5 ド0.5 ミ0.5 ミ0.5 | ソ0.5 ソ0.5 ミ | ファ0.5 ファ0.5 レ0.5 レ0.5 | ↓シ0.5 ↓シ0.5 ↓ソ | ド0.5 ド0.5 ミ0.5 ミ0.5 | ソ0.5 ソ0.5 ↑ド | 休2',
+    lyrics: '',
+  },
+  {
+    id: 'sample-entertainer', sample: true, category: 'classic', bpm: 76, beatsPerBar: 2,
+    title: 'エンターテイナー（ジョプリン）',
+    note: '半音の上行とシンコペーション。リズム感も鍛える',
+    text: '休1.25 レ0.25 レ#0.25 ミ0.25 | ↑ド0.5 ミ0.25 ↑ド0.5 ミ0.25 ↑ド0.5 | ↑ド1.5 ↑ド0.25 ↑レ0.25 | ↑レ#0.25 ↑ミ0.25 ↑ド0.25 ↑レ0.25 ↑ミ0.5 シ0.25 ↑レ0.25 | ↑ド2',
+    lyrics: '',
+  },
   // ── Folk songs, nursery songs, hymns ──
   {
     id: 'sample-twinkle', sample: true, category: 'folk', bpm: 96, beatsPerBar: 4,
