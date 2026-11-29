@@ -1,4 +1,5 @@
 import { midiToFrequency } from './musicTheory'
+import { attachMonitor, guideLevel } from './monitor'
 
 export function playBeep(ctx: AudioContext, midi: number, durationSec = 0.45) {
   const freq = midiToFrequency(midi)
@@ -22,6 +23,8 @@ export function scheduleTone(
   glidePath?: { t: number; midi: number }[],   // absolute ctx times: slide the pitch through these points
 ) {
   const freq = midiToFrequency(midi)
+  volume *= guideLevel()
+  if (volume <= 0.0001) return
   const out = ctx.createGain()
   out.gain.setValueAtTime(0, when)
   out.gain.linearRampToValueAtTime(volume, when + 0.015)
@@ -61,8 +64,11 @@ export async function openMic(fftSize = 2048) {
   const analyser = ctx.createAnalyser()
   analyser.fftSize = fftSize
   analyser.smoothingTimeConstant = 0
-  ctx.createMediaStreamSource(stream).connect(analyser)
+  const source = ctx.createMediaStreamSource(stream)
+  source.connect(analyser)
+  const detachMonitor = attachMonitor(ctx, source)
   const close = () => {
+    detachMonitor()
     ctx.close().catch(() => {})
     stream.getTracks().forEach(t => t.stop())
   }

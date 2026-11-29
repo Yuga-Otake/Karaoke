@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef, useMemo, useCallback, MutableRefObject } from 'react'
 import { useWarmup, WarmupLive, WarmupMode, RepResult, WarmupState, targetAt, Meter } from '../hooks/useWarmup'
 import { Sensitivity, SENSITIVITY_LABEL, loadSensitivity, saveSensitivity } from '../utils/pitchTracker'
+import { MonitorSettings, Echo, loadMonitor, saveMonitor, onMonitorChange } from '../utils/monitor'
 import { useBreath, BreathLive, BreathResult } from '../hooks/useBreath'
-import { BUILD_ID } from '../utils/autoUpdate'
+import { buildLabel, checkForUpdate } from '../utils/autoUpdate'
 import {
   DAILY_STAGES, Stage, planWarmup, longToneMidi, adaptiveTargets, estimateMinutes,
 } from '../utils/dailyRoutine'
@@ -17,6 +18,64 @@ import { scoreColor, useAnimatedCanvas, drawMeter } from './vtShared'
 import { SongPractice } from './SongPractice'
 
 type Sub = 'routine' | 'menu' | 'warmup' | 'longtone' | 'breath' | 'song'
+
+function VersionButton() {
+  const [msg, setMsg] = useState<string | null>(null)
+  const run = async () => {
+    setMsg('確認中…')
+    const r = await checkForUpdate(true)
+    setMsg(r === 'reloading' ? '新しい版に更新します…' : r === 'latest' ? '✓ 最新版です' : '⚠ 接続できませんでした')
+  }
+  return (
+    <button className="vt-version" onClick={run} title="タップで最新版を確認">
+      {msg ?? `版 ${buildLabel()} ・ 更新を確認`}
+    </button>
+  )
+}
+
+/** Live view of the earphone-mode settings. */
+export function useMonitor(): MonitorSettings {
+  const [m, setM] = useState(() => loadMonitor())
+  useEffect(() => onMonitorChange(setM), [])
+  return m
+}
+
+const ECHO_LABEL: Record<Echo, string> = { none: 'なし', room: '少し', hall: '多め' }
+
+function EarphoneSettings() {
+  const m = useMonitor()
+  return (
+    <div className={`vt-ear ${m.earphones ? 'on' : ''}`}>
+      <div className="vt-routine-opts">
+        <span>🎧 イヤホン</span>
+        <button className={`vt-chip ${!m.earphones ? 'selected' : ''}`} onClick={() => saveMonitor({ earphones: false })}>なし（スピーカー）</button>
+        <button className={`vt-chip ${m.earphones ? 'selected' : ''}`} onClick={() => saveMonitor({ earphones: true })}>あり（自分の声＋お手本を聴く）</button>
+      </div>
+      {m.earphones && (
+        <>
+          <div className="vt-ear-row">
+            <label className="vt-ear-ctl"><span>自分の声 {Math.round(m.voice * 100)}%</span>
+              <input type="range" min={0} max={1.5} step={0.05} value={m.voice} onChange={e => saveMonitor({ voice: Number(e.target.value) })} />
+            </label>
+            <label className="vt-ear-ctl"><span>お手本 {Math.round(m.guide * 100)}%</span>
+              <input type="range" min={0} max={1.5} step={0.05} value={m.guide} onChange={e => saveMonitor({ guide: Number(e.target.value) })} />
+            </label>
+            <div className="vt-ear-ctl"><span>エコー</span>
+              <div className="vt-range-presets">
+                {(['none', 'room', 'hall'] as Echo[]).map(k => (
+                  <button key={k} className={`vt-chip ${m.echo === k ? 'selected' : ''}`} onClick={() => saveMonitor({ echo: k })}>{ECHO_LABEL[k]}</button>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div className="vt-legend">
+            ⚠ スピーカーのままオンにするとハウリング（キーン音）します。有線イヤホンがおすすめ（Bluetoothは声が少し遅れて聴こえます）。練習中でも音量を変えられます。
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
 
 function MicSensitivity() {
   const [sens, setSens] = useState<Sensitivity>(() => loadSensitivity())
@@ -308,7 +367,7 @@ function WarmupPanel({ range, setRange, initialPattern, preset, onDone }: {
   useAutoStart(!!preset, () => preset && start(preset.pattern, preset.roots, preset.bpm, preset.mode))
   useOnDone(state.phase === 'complete', state.sessionScore, onDone)
   const [bpm, setBpm] = useState(pattern.defaultBpm)
-  const [mode, setMode] = useState<WarmupMode>('call')
+  const [mode, setMode] = useState<WarmupMode>(() => loadMonitor().earphones ? 'together' : 'call')
   const [direction, setDirection] = useState<'up' | 'updown'>('updown')
 
   useEffect(() => setPatternId(initialPattern), [initialPattern])
@@ -689,9 +748,7 @@ function BreathPanel({ preset, onDone }: { preset?: { targetSec: number }; onDon
 
 function DailyRoutine({ range, onExit }: { range: VoiceRange; onExit: () => void }) {
   const [log] = useState(() => loadLog())
-  const [earphones, setEarphones] = useState(() => {
-    try { return localStorage.getItem('vtEarphones') === '1' } catch { return false }
-  })
+  const earphones = useMonitor().earphones
   const mode: WarmupMode = earphones ? 'together' : 'call'
   const targets = useMemo(() => adaptiveTargets(log), [log])
   const minutes = useMemo(() => estimateMinutes(range, mode, log), [range, mode, log])
@@ -708,10 +765,7 @@ function DailyRoutine({ range, onExit }: { range: VoiceRange; onExit: () => void
   const stage = DAILY_STAGES[idx]
   const finished = idx >= DAILY_STAGES.length
 
-  const setEar = (v: boolean) => {
-    setEarphones(v)
-    try { localStorage.setItem('vtEarphones', v ? '1' : '0') } catch { /* ignore */ }
-  }
+  const setEar = (v: boolean) => saveMonitor({ earphones: v })
 
   const go = (i: number) => {
     setIdx(i); setPhase('prep'); setCount(3); setRunKey(k => k + 1)
@@ -1038,6 +1092,7 @@ export function VoiceTraining() {
           <button key={id} className={`vt-subtab ${sub === id ? 'active' : ''}`} onClick={() => setSub(id)}>{label}</button>
         ))}
       </div>
+      <EarphoneSettings />
       <MicSensitivity />
       {sub === 'routine' && <DailyRoutine range={range} onExit={() => setSub('menu')} />}
       {sub === 'menu' && <MenuPanel onGo={(s, p) => { if (p) setPattern(p); setSub(s) }} />}
@@ -1045,7 +1100,7 @@ export function VoiceTraining() {
       {sub === 'longtone' && <LongTonePanel range={range} setRange={setRange} />}
       {sub === 'breath' && <BreathPanel />}
       {sub === 'song' && <SongPractice range={range} />}
-      <div className="vt-footnote">✱ 声がかすれる・喉が痛いときは無理をせず休みましょう。イヤホンを使うと検出精度が上がります。<span className="vt-version">ver {BUILD_ID}</span></div>
+      <div className="vt-footnote">✱ 声がかすれる・喉が痛いときは無理をせず休みましょう。イヤホンを使うと検出精度が上がります。<VersionButton /></div>
     </div>
   )
 }
