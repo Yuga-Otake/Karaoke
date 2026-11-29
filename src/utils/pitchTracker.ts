@@ -39,6 +39,7 @@ export function saveSensitivity(s: Sensitivity) {
 
 export interface TrackedFrame {
   midi: number | null    // smoothed pitch (fractional MIDI) or null = no voice
+  ap: number | null      // aperiodicity of this frame (0 = perfectly periodic), for voice-quality analysis
   rms: number
   db: number
   gate: number           // current loudness gate (RMS)
@@ -73,9 +74,10 @@ export class PitchTracker {
 
     const gate = this.gate
     let raw: number | null = null
+    let ap: number | null = null
     if (rms >= gate) {
       const r = yinPitch(buf, this.sampleRate, this.cfg.maxAp)
-      if (r) raw = 69 + 12 * Math.log2(r.frequency / 440)
+      if (r) { raw = 69 + 12 * Math.log2(r.frequency / 440); ap = r.aperiodicity }
     }
 
     if (raw === null) {
@@ -86,10 +88,10 @@ export class PitchTracker {
       this.missed++
       if (this.lastMidi !== null && this.missed === 1 && rms >= gate * 0.5) {
         // bridge a single dropped frame inside a note
-        return { midi: this.lastMidi, rms, db, gate, tooQuiet: false }
+        return { midi: this.lastMidi, ap: null, rms, db, gate, tooQuiet: false }
       }
       if (this.missed > 1) { this.recent = []; this.lastMidi = null }
-      return { midi: null, rms, db, gate, tooQuiet: rms > gate * 0.4 && rms < gate }
+      return { midi: null, ap: null, rms, db, gate, tooQuiet: rms > gate * 0.4 && rms < gate }
     }
 
     this.missed = 0
@@ -97,6 +99,6 @@ export class PitchTracker {
     if (this.recent.length > 3) this.recent.shift()
     const midi = this.recent.length === 3 ? [...this.recent].sort((a, b) => a - b)[1] : raw
     this.lastMidi = midi
-    return { midi, rms, db, gate, tooQuiet: false }
+    return { midi, ap, rms, db, gate, tooQuiet: false }
   }
 }

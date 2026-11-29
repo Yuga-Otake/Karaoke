@@ -16,6 +16,7 @@ import {
 import { gradeOf } from '../utils/scoring'
 import { scoreColor, useAnimatedCanvas, drawMeter } from './vtShared'
 import { SongPractice } from './SongPractice'
+import { QualityPanel } from './QualityPanel'
 
 type Sub = 'routine' | 'menu' | 'warmup' | 'longtone' | 'breath' | 'song'
 
@@ -611,6 +612,7 @@ function LongTonePanel({ range, setRange, preset, onDone }: {
           <ul className="vt-tips">
             {longToneTips(r, targetSec).map((t, i) => <li key={i}>💡 {t}</li>)}
           </ul>
+          {r.quality && <QualityPanel q={r.quality} />}
         </div>
       )}
     </div>

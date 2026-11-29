@@ -3,6 +3,7 @@ import { PitchTracker } from '../utils/pitchTracker'
 import { openMic, scheduleTone, scheduleClick, createRecorder } from '../utils/audioUtils'
 import { foldCents, appendLog } from '../utils/vocalExercises'
 import { Meter, EMPTY_METER } from './useWarmup'
+import { measureSpectrum, hnrFromAperiodicity, analyzeQuality, QualityReport, QFrame } from '../utils/voiceQuality'
 
 export type SongPhase = 'idle' | 'countin' | 'sing' | 'listen' | 'complete'
 
@@ -29,6 +30,7 @@ export interface SongResult {
   avgCents: number | null
   highCents: number | null   // average offset on the highest notes
   avgAttackMs: number | null
+  quality?: QualityReport
 }
 
 /** One sung take: everything needed to replay it with the piano roll. */
@@ -37,7 +39,7 @@ export interface TakeRecording {
   date: string
   score: number
   notes: TimedNote[]
-  frames: { t: number; midi: number | null }[]
+  frames: QFrame[]
   scores: [number, number][]
   offset: number      // take-clock seconds at audio position 0
   length: number
@@ -47,7 +49,7 @@ export interface TakeRecording {
 
 export interface SongLive {
   notes: TimedNote[]
-  frames: { t: number; midi: number | null }[]
+  frames: QFrame[]
   origin: number
   length: number
   ctx: AudioContext | null
@@ -151,7 +153,7 @@ export function useSongPractice() {
       closeRef.current = () => { ctx.close().catch(() => {}) }
     } else {
       try {
-        const mic = await openMic(2048)
+        const mic = await openMic(4096)
         ctx = mic.ctx; analyser = mic.analyser; closeRef.current = mic.close; stream = mic.stream
       } catch {
         setError('マイクにアクセスできません。ブラウザの権限を確認してください。')
@@ -160,11 +162,13 @@ export function useSongPractice() {
     }
 
     const tracker = new PitchTracker(ctx.sampleRate)
-    const buf = new Float32Array(2048)
+    const buf = new Float32Array(4096)
+    const recent = buf.subarray(2048)                  // pitch uses the latest 2048 samples
+    const spec = new Float32Array(2048)
     if (analyser) {
       const n0 = Date.now()
       while (Date.now() - n0 < 350 && !stopRef.current) {
-        analyser.getFloatTimeDomainData(buf); tracker.calibrate(buf)
+        analyser.getFloatTimeDomainData(buf); tracker.calibrate(recent)
         await new Promise(r => setTimeout(r, SAMPLE_MS))
       }
     }
@@ -207,10 +211,18 @@ export function useSongPractice() {
       if (ph !== current) { current = ph; setPhase(ph) }
       if (analyser) {
         analyser.getFloatTimeDomainData(buf)
-        const fr = tracker.process(buf)
+        const fr = tracker.process(recent)
         meter = { db: fr.db, gateDb: 20 * Math.log10(fr.gate), quiet: now >= countIn ? meter.quiet * 0.95 + (fr.tooQuiet ? 0.05 : 0) : 0 }
         liveRef.current.meter = meter
-        if (now >= countIn - 0.2) liveRef.current.frames.push({ t: now, midi: fr.midi })
+        if (now >= countIn - 0.2) {
+          const fq: QFrame = { t: now, midi: fr.midi, db: fr.db }
+          if (fr.midi !== null && fr.ap !== null) {
+            analyser.getFloatFrequencyData(spec)
+            const m = measureSpectrum(spec, 440 * Math.pow(2, (fr.midi - 69) / 12), ctx.sampleRate, 4096)
+            fq.h1h2 = m.h1h2; fq.spr = m.spr; fq.hnr = hnrFromAperiodicity(fr.ap)
+          }
+          liveRef.current.frames.push(fq)
+        }
       }
       await new Promise(r => setTimeout(r, SAMPLE_MS))
     }
@@ -223,6 +235,7 @@ export function useSongPractice() {
 
     if (!listenOnly) {
       const r = scoreTake(timed, liveRef.current.frames)
+      r.quality = analyzeQuality(liveRef.current.frames, timed)
       r.notes.forEach(n => liveRef.current.scores.set(n.idx, n.score))
       setResult(r)
       const blob = chunks.length ? new Blob(chunks, { type: chunks[0].type || recorder?.mimeType || 'audio/mp4' }) : null
