@@ -122,7 +122,7 @@ function Library({ songs, onPlay, onEdit, onDelete, onNew }: {
                   <span className="vt-menu-label">{s.title || '（無題）'}</span>
                   {s.note && <span className="vt-menu-desc">{s.note}</span>}
                   <span className="vt-menu-desc">
-                    {s.bpm} BPM
+                    約{Math.max(5, Math.round(parseMelody(s.text).totalBeats * 60 / s.bpm / 5) * 5)}秒 ・ {s.bpm} BPM
                     {best !== null && <> ・ ベスト <b style={{ color: scoreColor(best) }}>{best}</b> ・ 前回 {last}</>}
                   </span>
                 </button>
@@ -294,6 +294,7 @@ function PracticeView({ song, range, onBack, onEdit }: {
   const [fromBar, setFromBar] = useState(0)
   const [toBar, setToBar] = useState(bars)
   const [speed, setSpeed] = useState(1)
+  const [repeat, setRepeat] = useState(1)
   const [transpose, setTranspose] = useState(() => {
     const t = autoTranspose(notes, range)
     // keep the original key when it already fits
@@ -306,8 +307,14 @@ function PracticeView({ song, range, onBack, onEdit }: {
   const sp = useSongPractice()
   const running = sp.phase === 'countin' || sp.phase === 'sing' || sp.phase === 'listen'
   const beatSec = 60 / (song.bpm * speed)
-  const section = useMemo(() => timeNotes(notes, beatSec, song.beatsPerBar, fromBar, toBar, transpose),
-    [notes, beatSec, song.beatsPerBar, fromBar, toBar, transpose])
+  const section = useMemo(() => {
+    const one = timeNotes(notes, beatSec, song.beatsPerBar, fromBar, toBar, transpose)
+    // Repeat the section back to back; each pass gets its own note ids, bar scores average across passes
+    const span = (toBar - fromBar) * song.beatsPerBar * beatSec
+    return Array.from({ length: repeat }, (_, r) => one.map(n => ({
+      ...n, idx: n.idx + r * 100000, start: n.start + r * span, end: n.end + r * span,
+    }))).flat()
+  }, [notes, beatSec, song.beatsPerBar, fromBar, toBar, transpose, repeat])
   const autoT = autoTranspose(notes, range)
 
   const player = useTakePlayer()
@@ -393,6 +400,11 @@ function PracticeView({ song, range, onBack, onEdit }: {
               {barOpts.map(b => <option key={b} value={b}>{b + 1}</option>)}
             </select>
           </span>
+        </label>
+        <label className="kp-setting"><span>くり返し</span>
+          <select value={repeat} disabled={running} onChange={e => setRepeat(Number(e.target.value))}>
+            {[1, 2, 4, 8].map(n => <option key={n} value={n}>{n === 1 ? 'なし' : `${n}回`}</option>)}
+          </select>
         </label>
         <label className="kp-setting"><span>テンポ</span>
           <select value={speed} disabled={running} onChange={e => setSpeed(Number(e.target.value))}>
@@ -577,7 +589,7 @@ function SongResults({ result, section, prevScore, onPractice }: {
           <div className="vt-sub-title">苦手なところ</div>
           <div className="sp-weak">
             {weak.map(b => {
-              const ns = section.filter(n => n.bar === b.bar)
+              const ns = section.filter(n => n.bar === b.bar && n.idx < 100000)
               const words = ns.map(n => n.lyric ?? noteLabel(n.midi)).join(ns.some(n => n.lyric) ? '' : ' ')
               return (
                 <div key={b.bar} className="sp-weak-item">
