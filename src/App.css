@@ -2794,3 +2794,17 @@ button { font-family: inherit; cursor: pointer; }
 .pp-next { display: flex; gap: 0.4rem; flex-wrap: wrap; font-size: 0.95rem; color: var(--dim); }
 .pp-next .now { color: var(--cyan); font-weight: 900; font-size: 1.15rem; }
 .pp-done { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem; }
+
+/* Glottal simulation */
+.gs { display: flex; flex-direction: column; gap: 0.55rem; padding: 0.7rem; border-radius: 0.7rem; background: rgba(0,229,255,.04); border: 1px solid rgba(0,229,255,.25); }
+.gs-canvas { width: 100%; display: block; background: #0a0f1c; border-radius: 0.5rem; }
+.gs-legend { display: flex; align-items: center; gap: 0.8rem; font-size: 0.72rem; color: var(--muted); flex-wrap: wrap; }
+.gs-legend i { display: inline-block; width: 18px; height: 3px; margin-right: 4px; vertical-align: middle; border-radius: 2px; }
+.gs-legend i.dash { background: repeating-linear-gradient(90deg, rgba(74,222,128,.7) 0 5px, transparent 5px 9px); }
+.gs-legend .vt-chip { margin-left: auto; }
+.gs-mouth { display: grid; grid-template-columns: minmax(140px, 200px) 1fr; gap: 0.6rem; align-items: center; }
+.gs-vowel { width: 100%; height: auto; display: block; }
+.gs-advice { padding: 0.6rem 0.7rem; border-radius: 0.5rem; background: rgba(250,204,21,.06); border-left: 3px solid var(--yellow); display: flex; flex-direction: column; gap: 0.35rem; }
+.gs-advice-title { font-weight: 900; font-size: 0.9rem; }
+.gs-advice ol { margin: 0; padding-left: 1.2rem; display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.82rem; line-height: 1.6; }
+@media (max-width: 480px) { .gs-mouth { grid-template-columns: 1fr; } }

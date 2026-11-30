@@ -4,6 +4,8 @@ import { openMic, scheduleTone, scheduleClick, createRecorder } from '../utils/a
 import { foldCents, appendLog } from '../utils/vocalExercises'
 import { Meter, EMPTY_METER } from './useWarmup'
 import { measureSpectrum, hnrFromAperiodicity, analyzeQuality, QualityReport, QFrame } from '../utils/voiceQuality'
+import { analyzeGlottal } from '../utils/glottal'
+import { SnapshotCollector } from '../utils/snapshots'
 
 export type SongPhase = 'idle' | 'countin' | 'sing' | 'listen' | 'complete'
 
@@ -204,6 +206,7 @@ export function useSongPractice() {
     const t0 = Date.now()
     let current: SongPhase = 'countin'
     let meter = EMPTY_METER
+    const snaps = new SnapshotCollector(24, 0.4)
     while (!stopRef.current) {
       const now = ctx.currentTime - origin
       if (now >= length) break
@@ -216,6 +219,7 @@ export function useSongPractice() {
         liveRef.current.meter = meter
         if (now >= countIn - 0.2) {
           const fq: QFrame = { t: now, midi: fr.midi, db: fr.db }
+          if (now >= countIn) snaps.offer(buf, fr.midi, now)
           if (fr.midi !== null && fr.ap !== null) {
             analyser.getFloatFrequencyData(spec)
             const m = measureSpectrum(spec, 440 * Math.pow(2, (fr.midi - 69) / 12), ctx.sampleRate, 4096)
@@ -236,6 +240,7 @@ export function useSongPractice() {
     if (!listenOnly) {
       const r = scoreTake(timed, liveRef.current.frames)
       r.quality = analyzeQuality(liveRef.current.frames, timed)
+      r.quality.glottal = analyzeGlottal(snaps.snaps, ctx.sampleRate)
       r.notes.forEach(n => liveRef.current.scores.set(n.idx, n.score))
       setResult(r)
       const blob = chunks.length ? new Blob(chunks, { type: chunks[0].type || recorder?.mimeType || 'audio/mp4' }) : null
