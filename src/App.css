@@ -2789,9 +2789,9 @@ button { font-family: inherit; cursor: pointer; }
 .pp-dot { width: 10px; height: 10px; border-radius: 50%; background: #1e293b; border: 1px solid #334155; }
 .pp-dot.ok { background: var(--green); border-color: var(--green); }
 .pp-dot.ng { background: var(--red); border-color: var(--red); }
-.pp-msg { font-size: 0.85rem; color: var(--muted); min-height: 1.4em; }
+.pp-msg { font-size: 0.85rem; color: var(--muted); min-height: 3.1em; }   /* fixed height: the keyboard must not move under a finger */
 .pp-msg b { font-size: 1rem; }
-.pp-next { display: flex; gap: 0.4rem; flex-wrap: wrap; font-size: 0.95rem; color: var(--dim); }
+.pp-next { display: flex; gap: 0.4rem; flex-wrap: nowrap; overflow: hidden; white-space: nowrap; height: 1.7rem; align-items: center; font-size: 0.95rem; color: var(--dim); }
 .pp-next .now { color: var(--cyan); font-weight: 900; font-size: 1.15rem; }
 .pp-done { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem; }
 
@@ -2808,3 +2808,7 @@ button { font-family: inherit; cursor: pointer; }
 .gs-advice-title { font-weight: 900; font-size: 0.9rem; }
 .gs-advice ol { margin: 0; padding-left: 1.2rem; display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.82rem; line-height: 1.6; }
 @media (max-width: 480px) { .gs-mouth { grid-template-columns: 1fr; } }
+.pk-outer { position: relative; display: flex; align-items: stretch; gap: 4px; }
+.pk-outer .pk-wrap { flex: 1; min-width: 0; }
+.pk-nav { flex: none; width: 28px; border-radius: 6px; border: 1px solid var(--border); background: rgba(255,255,255,.05); color: var(--cyan); font-size: 0.8rem; }
+.pk-nav:active { background: rgba(0,229,255,.15); }

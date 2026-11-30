@@ -27,17 +27,48 @@ const PC_JP = ['ド', 'ド#', 'レ', 'レ#', 'ミ', 'ファ', 'ファ#', 'ソ', 
 const BLACK = new Set([1, 3, 6, 8, 10])
 const isBlack = (m: number) => BLACK.has(((m % 12) + 12) % 12)
 
-export function Keyboard({ lo, hi, marks, onPress, labels = true }: {
+const MIN_WHITE_PX = 30
+
+export function Keyboard({ lo, hi, marks, onPress, labels = true, focus }: {
   lo: number; hi: number                  // MIDI range (should start and end on white keys)
   marks?: Map<number, string>             // midi → highlight colour
   onPress: (midi: number) => void
   labels?: boolean
+  focus?: number                          // keep this key in view (auto-scroll)
 }) {
   const whites: number[] = []
   for (let m = lo; m <= hi; m++) if (!isBlack(m)) whites.push(m)
   const wPct = 100 / whites.length
   const pressed = useRef(new Set<number>())
   const [down, setDown] = useState<Set<number>>(new Set())
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const [overflow, setOverflow] = useState(false)
+
+  // Keys can't be swiped (that would block multi-touch), so scroll for the player:
+  // follow the focused key, and offer ◀ ▶ buttons when the keyboard is wider than the screen.
+  useEffect(() => {
+    const el = wrapRef.current
+    if (!el) return
+    const check = () => setOverflow(el.scrollWidth > el.clientWidth + 2)
+    check()
+    window.addEventListener('resize', check)
+    return () => window.removeEventListener('resize', check)
+  }, [lo, hi])
+  useEffect(() => {
+    const el = wrapRef.current
+    if (!el || focus === undefined || el.scrollWidth <= el.clientWidth) return
+    const wi = whites.filter(m => m <= focus).length - (isBlack(focus) ? 0 : 1)
+    const keyW = el.scrollWidth / whites.length
+    const x = (wi + (isBlack(focus) ? 0 : 0.5)) * keyW
+    const left = el.scrollLeft, right = left + el.clientWidth
+    if (x < left + keyW * 1.5 || x > right - keyW * 1.5) {
+      el.scrollTo({ left: Math.max(0, x - el.clientWidth / 2), behavior: 'smooth' })
+    }
+  }, [focus])   // eslint-disable-line react-hooks/exhaustive-deps
+  const scrollBy = (dir: number) => {
+    const el = wrapRef.current
+    if (el) el.scrollBy({ left: dir * (el.scrollWidth / whites.length) * 7, behavior: 'smooth' })
+  }
 
   const press = (m: number, id: number) => {
     pressed.current.add(id)
@@ -47,14 +78,17 @@ export function Keyboard({ lo, hi, marks, onPress, labels = true }: {
   }
 
   return (
-    <div className="pk-wrap">
-      <div className="pk" style={{ minWidth: whites.length * 34 }}>
+    <div className="pk-outer">
+    {overflow && <button className="pk-nav left" onClick={() => scrollBy(-1)} aria-label="低い鍵盤へ">◀</button>}
+    <div className="pk-wrap" ref={wrapRef}>
+      <div className="pk" style={{ minWidth: whites.length * MIN_WHITE_PX }}>
         {whites.map((m, i) => {
           const c = marks?.get(m)
           return (
             <button key={m} className={`pk-w ${down.has(m) ? 'down' : ''}`}
               style={{ left: `${i * wPct}%`, width: `${wPct}%`, ...(c ? { background: c } : {}) }}
-              onPointerDown={e => { e.preventDefault(); press(m, e.pointerId) }}>
+              onPointerDown={e => { e.preventDefault(); press(m, e.pointerId) }}
+              onTouchEnd={e => e.preventDefault()}>
               {labels && <span className="pk-lbl">{PC_JP[m % 12]}{m % 12 === 0 ? <small>{Math.floor(m / 12) - 1}</small> : null}</span>}
             </button>
           )
@@ -66,10 +100,13 @@ export function Keyboard({ lo, hi, marks, onPress, labels = true }: {
           return (
             <button key={b} className={`pk-b ${down.has(b) ? 'down' : ''}`}
               style={{ left: `${(i + 1) * wPct - wPct * 0.3}%`, width: `${wPct * 0.6}%`, ...(c ? { background: c } : {}) }}
-              onPointerDown={e => { e.preventDefault(); press(b, e.pointerId) }} />
+              onPointerDown={e => { e.preventDefault(); press(b, e.pointerId) }}
+              onTouchEnd={e => e.preventDefault()} />
           )
         })}
       </div>
+    </div>
+    {overflow && <button className="pk-nav right" onClick={() => scrollBy(1)} aria-label="高い鍵盤へ">▶</button>}
     </div>
   )
 }
@@ -290,14 +327,12 @@ function SongPlay() {
           ? <>🎉 弾けました！ 正確さ <b style={{ color: scoreColor(accuracy) }}>{accuracy}%</b>（ミス {miss}回）</>
           : <>光っている鍵盤を押すと進みます。間違えても待ってくれます。（{pos}/{notes.length}）</>}
       </div>
-      {!finished && (
-        <div className="pp-next">
-          {upcoming.map((n, i) => (
-            <span key={i} className={i === 0 ? 'now' : ''}>{n.lyric ?? PC_JP[n.midi % 12]}</span>
-          ))}
-        </div>
-      )}
-      <Keyboard lo={lo} hi={hiWhite} marks={marks} onPress={press} />
+      <div className="pp-next">
+        {upcoming.map((n, i) => (
+          <span key={i} className={i === 0 ? 'now' : ''}>{n.lyric ?? PC_JP[n.midi % 12]}</span>
+        ))}
+      </div>
+      <Keyboard lo={lo} hi={hiWhite} marks={marks} onPress={press} focus={finished ? undefined : notes[pos]?.midi} />
       <div className="vt-routine-nav">
         <button className="kp-stop-btn vt-ghost" onClick={() => { setPos(0); setMiss(0); logged.current = false }}>↺ 最初から</button>
       </div>
@@ -312,7 +347,7 @@ function FreePlay() {
     <div className="pp">
       <div className="pp-msg">自由に弾いてみましょう。弾いた音：<b>{last.map(m => PC_JP[m % 12]).join(' ') || '—'}</b></div>
       <Keyboard lo={48} hi={76} onPress={m => { play(m, 1.2); setLast(prev => [...prev, m].slice(-12)) }} />
-      <div className="vt-legend">✱ 鍵盤が小さいときは左右にスクロールできます。</div>
+      <div className="vt-legend">✱ 画面に入りきらないときは ◀ ▶ で鍵盤を動かせます。</div>
     </div>
   )
 }
