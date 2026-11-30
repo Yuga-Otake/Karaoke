@@ -1,4 +1,5 @@
 import { QualityReport, rangeLabel } from '../utils/voiceQuality'
+import { VoiceDiagrams } from './VoiceDiagrams'
 
 /** One horizontal gauge with coloured zones and a marker. */
 function Gauge({ value, min, max, zones, left, right }: {
@@ -75,6 +76,8 @@ export function QualityPanel({ q }: { q: QualityReport }) {
           ))}
         </div>
       )}
+
+      <VoiceDiagrams q={q} />
 
       <div className="qp-expr">
         <div><span>ビブラート</span><b>{

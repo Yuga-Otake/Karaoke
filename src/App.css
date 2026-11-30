@@ -2744,3 +2744,29 @@ button { font-family: inherit; cursor: pointer; }
 .qp-expr div { display: flex; justify-content: space-between; gap: 0.6rem; }
 .qp-expr span { color: var(--muted); flex: none; }
 .qp-expr b { text-align: right; font-weight: 600; }
+
+/* Voice diagrams */
+.vd { display: flex; flex-direction: column; gap: 0.55rem; padding: 0.7rem 0; border-top: 1px dashed var(--border); border-bottom: 1px dashed var(--border); }
+.vd-caption { font-size: 0.8rem; color: var(--muted); line-height: 1.6; }
+.vd-caption b { color: var(--text); }
+.vd-folds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.4rem; }
+.vd-card {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 0.25rem;
+  padding: 0.5rem 0.35rem; border-radius: 0.6rem; background: rgba(255,255,255,.03); border: 2px solid transparent;
+}
+.vd-card.mine { background: rgba(255,255,255,.06); }
+.vd-badge { position: absolute; top: -9px; left: 50%; transform: translateX(-50%); font-size: 0.62rem; font-weight: 900; color: #0b1022; padding: 0 0.45rem; border-radius: 999px; white-space: nowrap; }
+.vd-card-title { font-size: 0.75rem; font-weight: 900; text-align: center; }
+.vd-card-text { font-size: 0.66rem; color: var(--muted); line-height: 1.5; }
+.vd-svg { width: 100%; max-width: 130px; height: auto; display: block; }
+.vd-bars { width: 100%; max-width: 110px; height: auto; display: block; }
+.vd-mine { display: flex; gap: 0.6rem; align-items: center; font-size: 0.72rem; color: var(--muted); padding: 0.4rem 0.5rem; border-radius: 0.5rem; background: rgba(255,255,255,.03); }
+.vd-mine .vd-bars { flex: none; width: 110px; }
+.vd-more { border-radius: 0.5rem; background: rgba(255,255,255,.02); padding: 0.4rem 0.6rem; }
+.vd-more summary { cursor: pointer; font-size: 0.82rem; font-weight: 700; color: var(--text); }
+.vd-more[open] summary { margin-bottom: 0.5rem; }
+.vd-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem; margin-bottom: 0.4rem; }
+.vd-check { font-size: 0.78rem; line-height: 1.6; padding: 0.4rem 0.55rem; margin-top: 0.35rem; border-radius: 0.4rem; background: rgba(0,229,255,.06); border-left: 3px solid var(--cyan); }
+@media (max-width: 480px) {
+  .vd-card-text { font-size: 0.62rem; }
+}
