@@ -1,4 +1,5 @@
 import { QualityReport } from '../utils/voiceQuality'
+import { foldModeOf } from '../utils/glottal'
 
 // Illustrated explanations of what the voice-quality numbers mean inside the throat.
 // Schematic drawings (not anatomically exact), meant to build intuition.
@@ -133,7 +134,8 @@ function foldStateOf(h1h2: number | null): FoldState | null {
 }
 
 export function VoiceDiagrams({ q }: { q: QualityReport }) {
-  const mine = foldStateOf(q.h1h2)
+  // prefer the inverse-filtering estimate when it is reliable
+  const mine = q.glottal?.reliable ? foldModeOf(q.glottal.naq) : foldStateOf(q.h1h2)
   const strainHigh = q.pressTrend !== null && q.pressTrend < -5
   const muffled = q.spr !== null && q.spr < -32
   return (

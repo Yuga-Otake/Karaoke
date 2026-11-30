@@ -9,6 +9,8 @@
 //  • SPR     singing power ratio: strongest peak at 2–4 kHz minus strongest at 0–2 kHz.
 //            Closer to 0 → more "ring" (響き, singer's formant).
 
+import type { GlottalReport } from './glottal'
+
 export interface QFrame {
   t: number
   midi: number | null
@@ -62,6 +64,7 @@ export interface QualityReport {
   dynamics: number | null        // dB range (p90 - p10)
   onsets: { hard: number; soft: number; breathy: number }
   sustain: boolean               // a single held tone (long tone): dynamics/onsets don't apply
+  glottal?: GlottalReport | null // vocal-fold motion estimated by inverse filtering
   tips: string[]
 }
 

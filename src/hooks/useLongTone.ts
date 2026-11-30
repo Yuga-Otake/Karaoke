@@ -5,6 +5,8 @@ import { openMic, scheduleTone } from '../utils/audioUtils'
 import { foldCents, appendLog } from '../utils/vocalExercises'
 import { loadMonitor } from '../utils/monitor'
 import { measureSpectrum, hnrFromAperiodicity, analyzeQuality, QualityReport } from '../utils/voiceQuality'
+import { analyzeGlottal } from '../utils/glottal'
+import { SnapshotCollector } from '../utils/snapshots'
 
 export type LongTonePhase = 'idle' | 'listen' | 'ready' | 'sing' | 'complete'
 
@@ -142,6 +144,7 @@ export function useLongTone() {
     const waitStart = ctx.currentTime
     let lastVoiced = 0
     let voicedRun = 0
+    const snaps = new SnapshotCollector(14, 0.3)
 
     while (!stopRef.current && !finishRef.current) {
       const now = ctx.currentTime
@@ -154,6 +157,7 @@ export function useLongTone() {
         quiet: live.meter.quiet * 0.95 + (fr.tooQuiet ? 0.05 : 0),
       }
       voicedRun = f ? voicedRun + 1 : 0
+      if (live.singStart !== null) snaps.offer(buf, fr.midi, now)
 
       // start only after a few steady frames, so a click or noise burst doesn't trigger it
       if (f && (live.singStart !== null || voicedRun >= 3)) {
@@ -189,6 +193,7 @@ export function useLongTone() {
 
     const result = analyzeLongTone(liveRef.current.frames, targetSec)
     result.quality = analyzeQuality(liveRef.current.frames, undefined, { sustain: true })
+    result.quality.glottal = analyzeGlottal(snaps.snaps, ctx.sampleRate)
     if (result.duration > 0.5) {
       appendLog({
         date: new Date().toISOString(),

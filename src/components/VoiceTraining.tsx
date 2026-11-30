@@ -17,8 +17,9 @@ import { gradeOf } from '../utils/scoring'
 import { scoreColor, useAnimatedCanvas, drawMeter } from './vtShared'
 import { SongPractice } from './SongPractice'
 import { QualityPanel } from './QualityPanel'
+import { PianoPractice, EchoGame, dailyPhrases } from './PianoPractice'
 
-type Sub = 'routine' | 'menu' | 'warmup' | 'longtone' | 'breath' | 'song'
+type Sub = 'routine' | 'menu' | 'warmup' | 'longtone' | 'breath' | 'song' | 'piano'
 
 function VersionButton() {
   const [msg, setMsg] = useState<string | null>(null)
@@ -889,6 +890,8 @@ function DailyRoutine({ range, onExit }: { range: VoiceRange; onExit: () => void
   if (phase !== 'prep') {
     if (stage.kind === 'breath') {
       panel = <BreathPanel key={runKey} preset={{ targetSec: targets.breath }} onDone={handleDone} />
+    } else if (stage.kind === 'piano') {
+      panel = <EchoGame key={runKey} phrases={dailyPhrases()} onDone={handleDone} compact />
     } else if (stage.kind === 'longtone') {
       panel = <LongTonePanel key={runKey} range={range} setRange={() => {}} onDone={handleDone}
         preset={{ midi: longToneMidi(stage, range), targetSec: stage.pitchOffset ? targets.longtoneHigh : targets.longtone }} />
@@ -961,6 +964,7 @@ const COURSES: { id: string; label: string; time: string; items: string[] }[] = 
 
 const EXERCISE_NAME: Record<string, string> = {
   daily10: '今日の10分',
+  piano: 'ピアノ',
   song: '曲練習',
   breath: 'ロングブレス',
   longtone: 'ロングトーン',
@@ -1090,7 +1094,7 @@ export function VoiceTraining() {
   return (
     <div className="voice-training">
       <div className="vt-subnav">
-        {([['routine', '⭐ 今日の10分'], ['menu', '📋 記録'], ['breath', '🌬 ブレス'], ['longtone', '〰 ロングトーン'], ['warmup', '🎼 スケール'], ['song', '🎶 曲で練習']] as const).map(([id, label]) => (
+        {([['routine', '⭐ 今日の10分'], ['menu', '📋 記録'], ['breath', '🌬 ブレス'], ['longtone', '〰 ロングトーン'], ['warmup', '🎼 スケール'], ['song', '🎶 曲で練習'], ['piano', '🎹 ピアノ']] as const).map(([id, label]) => (
           <button key={id} className={`vt-subtab ${sub === id ? 'active' : ''}`} onClick={() => setSub(id)}>{label}</button>
         ))}
       </div>
@@ -1102,6 +1106,7 @@ export function VoiceTraining() {
       {sub === 'longtone' && <LongTonePanel range={range} setRange={setRange} />}
       {sub === 'breath' && <BreathPanel />}
       {sub === 'song' && <SongPractice range={range} />}
+      {sub === 'piano' && <PianoPractice />}
       <div className="vt-footnote">✱ 声がかすれる・喉が痛いときは無理をせず休みましょう。イヤホンを使うと検出精度が上がります。<VersionButton /></div>
     </div>
   )

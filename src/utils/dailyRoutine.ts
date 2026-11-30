@@ -12,7 +12,7 @@ export type Direction = 'up' | 'updown' | 'down'
 
 export interface Stage {
   id: string
-  kind: 'breath' | 'longtone' | 'warmup'
+  kind: 'breath' | 'longtone' | 'warmup' | 'piano'
   title: string
   why: string
   how: string
@@ -76,6 +76,12 @@ export const DAILY_STAGES: Stage[] = [
     title: 'ロングトーン（高め）',
     why: '少し高い音でも、安定した声を保つ練習。',
     how: '最初のロングトーンより少し高い音で。力まず、息の流れを一定に。',
+  },
+  {
+    id: 'piano', kind: 'piano',
+    title: 'ピアノでまねっこ',
+    why: '聴いた音を鍵盤で探すことで、音感（耳）を鍛えます。正しい音程で歌うための土台になります。',
+    how: '「▶ お手本」で光りながら鳴るフレーズを聴いて、同じように弾く。毎日4問、だんだん難しくなります。',
   },
   {
     id: 'cooldown', kind: 'warmup', patternId: 'three', bpm: 112, direction: 'down', budgetSec: 35,
@@ -143,6 +149,7 @@ export function estimateMinutes(range: VoiceRange, mode: WarmupMode, log: Practi
   for (const s of DAILY_STAGES) {
     if (s.kind === 'breath') sec += 8 + t.breath
     else if (s.kind === 'longtone') sec += 4 + (s.pitchOffset ? t.longtoneHigh : t.longtone)
+    else if (s.kind === 'piano') sec += 50
     else {
       const { pattern, bpm, roots } = planWarmup(s, range, mode)
       sec += roots.length * repSeconds(pattern, bpm, mode)

@@ -1,5 +1,6 @@
 import { QualityReport, rangeLabel } from '../utils/voiceQuality'
 import { VoiceDiagrams } from './VoiceDiagrams'
+import { GlottalSim } from './GlottalSim'
 
 /** One horizontal gauge with coloured zones and a marker. */
 function Gauge({ value, min, max, zones, left, right }: {
@@ -77,6 +78,7 @@ export function QualityPanel({ q }: { q: QualityReport }) {
         </div>
       )}
 
+      {q.glottal && <GlottalSim g={q.glottal} />}
       <VoiceDiagrams q={q} />
 
       <div className="qp-expr">
