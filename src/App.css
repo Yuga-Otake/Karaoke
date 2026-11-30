@@ -2770,3 +2770,27 @@ button { font-family: inherit; cursor: pointer; }
 @media (max-width: 480px) {
   .vd-card-text { font-size: 0.62rem; }
 }
+
+/* Piano */
+.pk-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
+.pk { position: relative; height: 150px; user-select: none; -webkit-user-select: none; touch-action: none; }
+.pk-w, .pk-b { position: absolute; top: 0; border: none; padding: 0; touch-action: none; -webkit-tap-highlight-color: transparent; transition: background .08s; }
+.pk-w { height: 100%; background: #e9eef5; border: 1px solid #94a3b8; border-radius: 0 0 7px 7px; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 8px; }
+.pk-w.down { background: #c7d2fe; transform: translateY(1px); }
+.pk-b { height: 60%; background: #0f172a; border: 1px solid #334155; border-radius: 0 0 5px 5px; z-index: 2; box-shadow: 0 3px 4px rgba(0,0,0,.4); }
+.pk-b.down { background: #475569; }
+.pk-lbl { font-size: 0.72rem; font-weight: 700; color: #334155; display: flex; flex-direction: column; align-items: center; line-height: 1.1; }
+.pk-lbl small { font-size: 0.55rem; color: #64748b; font-weight: 400; }
+.pp { display: flex; flex-direction: column; gap: 0.6rem; }
+.pp-head { display: flex; align-items: center; gap: 0.6rem; }
+.pp-q { font-size: 0.75rem; color: var(--cyan); font-weight: 700; }
+.pp-name { flex: 1; font-weight: 900; }
+.pp-dots { display: flex; gap: 4px; }
+.pp-dot { width: 10px; height: 10px; border-radius: 50%; background: #1e293b; border: 1px solid #334155; }
+.pp-dot.ok { background: var(--green); border-color: var(--green); }
+.pp-dot.ng { background: var(--red); border-color: var(--red); }
+.pp-msg { font-size: 0.85rem; color: var(--muted); min-height: 1.4em; }
+.pp-msg b { font-size: 1rem; }
+.pp-next { display: flex; gap: 0.4rem; flex-wrap: wrap; font-size: 0.95rem; color: var(--dim); }
+.pp-next .now { color: var(--cyan); font-weight: 900; font-size: 1.15rem; }
+.pp-done { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem; }
