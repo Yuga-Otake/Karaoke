@@ -4,10 +4,11 @@ import { Meter, EMPTY_METER } from './useWarmup'
 import { openMic, scheduleTone } from '../utils/audioUtils'
 import { foldCents, appendLog } from '../utils/vocalExercises'
 import { loadMonitor } from '../utils/monitor'
+import { measureSpectrum, hnrFromAperiodicity, analyzeQuality, QualityReport } from '../utils/voiceQuality'
 
 export type LongTonePhase = 'idle' | 'listen' | 'ready' | 'sing' | 'complete'
 
-export interface LongToneFrame { t: number; cents: number | null; db: number }
+export interface LongToneFrame { t: number; cents: number | null; db: number; midi: number | null; h1h2?: number; hnr?: number; spr?: number }
 
 export interface LongToneResult {
   duration: number        // s of sustained voice
@@ -16,6 +17,7 @@ export interface LongToneResult {
   volumeSd: number        // dB stdev
   scores: { duration: number; pitch: number; stability: number; volume: number }
   total: number
+  quality?: QualityReport
 }
 
 export interface LongToneState {
@@ -108,7 +110,7 @@ export function useLongTone() {
 
     let mic: Awaited<ReturnType<typeof openMic>>
     try {
-      mic = await openMic(2048)
+      mic = await openMic(4096)
     } catch {
       setState({ ...INITIAL, error: 'マイクにアクセスできません。ブラウザの権限を確認してください。' })
       return
@@ -118,11 +120,13 @@ export function useLongTone() {
     liveRef.current = { frames: [], singStart: null, ctx, targetSec, meter: EMPTY_METER }
     const tracker = new PitchTracker(ctx.sampleRate)
     const buf = new Float32Array(analyser.fftSize)
+    const recent = buf.subarray(buf.length - 2048)     // pitch uses the latest 2048 samples
+    const spec = new Float32Array(analyser.frequencyBinCount)
 
     // Learn the room's noise floor for a moment before anything plays
     const n0 = Date.now()
     while (Date.now() - n0 < 400 && !stopRef.current) {
-      analyser.getFloatTimeDomainData(buf); tracker.calibrate(buf)
+      analyser.getFloatTimeDomainData(buf); tracker.calibrate(recent)
       await new Promise(r => setTimeout(r, SAMPLE_MS))
     }
 
@@ -142,7 +146,7 @@ export function useLongTone() {
     while (!stopRef.current && !finishRef.current) {
       const now = ctx.currentTime
       analyser.getFloatTimeDomainData(buf)
-      const fr = tracker.process(buf)
+      const fr = tracker.process(recent)
       const f = fr.midi === null ? null : 440 * Math.pow(2, (fr.midi - 69) / 12)
       const live = liveRef.current
       live.meter = {
@@ -160,10 +164,18 @@ export function useLongTone() {
         lastVoiced = now
       }
       if (live.singStart !== null) {
+        const q: Partial<LongToneFrame> = {}
+        if (f && fr.ap !== null) {
+          analyser.getFloatFrequencyData(spec)
+          const m = measureSpectrum(spec, f, ctx.sampleRate, analyser.fftSize)
+          q.h1h2 = m.h1h2; q.spr = m.spr; q.hnr = hnrFromAperiodicity(fr.ap)
+        }
         live.frames.push({
           t: now - live.singStart,
           cents: f ? foldCents(Math.log2(f / target) * 1200) : null,
           db: fr.db,
+          midi: fr.midi,
+          ...q,
         })
         if (now - lastVoiced > SILENCE_END || now - live.singStart > MAX_SEC) break
       } else if (now - waitStart > WAIT_LIMIT) {
@@ -176,6 +188,7 @@ export function useLongTone() {
     if (stopRef.current) return
 
     const result = analyzeLongTone(liveRef.current.frames, targetSec)
+    result.quality = analyzeQuality(liveRef.current.frames, undefined, { sustain: true })
     if (result.duration > 0.5) {
       appendLog({
         date: new Date().toISOString(),

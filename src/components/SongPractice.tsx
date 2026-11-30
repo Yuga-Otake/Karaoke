@@ -11,6 +11,7 @@ import { loadMonitor, onMonitorChange } from '../utils/monitor'
 import { VoiceRange, midiName } from '../utils/vocalExercises'
 import { gradeOf } from '../utils/scoring'
 import { scoreColor, useAnimatedCanvas, drawMeter } from './vtShared'
+import { QualityPanel } from './QualityPanel'
 
 const PC_JP = ['ド', 'ド#', 'レ', 'レ#', 'ミ', 'ファ', 'ファ#', 'ソ', 'ソ#', 'ラ', 'ラ#', 'シ']
 const noteLabel = (midi: number) => PC_JP[((midi % 12) + 12) % 12]
@@ -605,6 +606,7 @@ function SongResults({ result, section, prevScore, onPractice }: {
       )}
 
       <ul className="vt-tips">{tips.map((t, i) => <li key={i}>💡 {t}</li>)}</ul>
+      {result.quality && <QualityPanel q={result.quality} />}
     </div>
   )
 }

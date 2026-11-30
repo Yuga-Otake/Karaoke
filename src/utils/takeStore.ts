@@ -1,4 +1,5 @@
 // Saved song recordings, kept in IndexedDB (audio blobs are too big for localStorage).
+import type { QFrame } from './voiceQuality'
 
 export interface Take {
   id: string
@@ -10,7 +11,7 @@ export interface Take {
   transpose: number
   speed: number
   notes: { idx: number; midi: number; start: number; end: number; lyric?: string; bar: number }[]
-  frames: { t: number; midi: number | null }[]
+  frames: QFrame[]            // recordings saved before voice-quality analysis have no db
   scores: [number, number][]   // note idx → score
   offset: number         // take-clock seconds at audio position 0
   length: number         // take-clock seconds
@@ -52,7 +53,9 @@ export async function saveTake(take: Take): Promise<void> {
 export async function listTakes(songId: string): Promise<Take[]> {
   try {
     const all = await tx<Take[]>('readonly', s => s.index('songId').getAll(songId))
-    return all.sort((a, b) => b.date.localeCompare(a.date))
+    return all
+      .map(t => ({ ...t, frames: t.frames.map(f => ({ ...f, db: typeof f.db === 'number' ? f.db : -100 })) }))
+      .sort((a, b) => b.date.localeCompare(a.date))
   } catch { return [] }
 }
 
