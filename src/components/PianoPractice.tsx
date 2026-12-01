@@ -3,6 +3,10 @@ import { scheduleTone } from '../utils/audioUtils'
 import { appendLog, dayKey } from '../utils/vocalExercises'
 import { Song, loadSongs, parseMelody } from '../utils/song'
 import { scoreColor } from './vtShared'
+import { openMic } from '../utils/audioUtils'
+import { PitchTracker } from '../utils/pitchTracker'
+import { foldCents } from '../utils/vocalExercises'
+import { loadMonitor } from '../utils/monitor'
 
 // ─── Sound ───────────────────────────────────────────────────────────────────
 
@@ -253,6 +257,93 @@ export function EchoGame({ phrases, onDone, compact }: {
 
 // ─── Song play: the next key lights up and waits for you ─────────────────────
 
+// ─── Sing while playing: microphone pitch tracking ───────────────────────────
+
+type VoiceFrame = { t: number; midi: number | null }
+
+function useSingAlong(enabled: boolean) {
+  const frames = useRef<VoiceFrame[]>([])
+  const [live, setLive] = useState<{ midi: number | null; on: boolean; error: string | null }>({ midi: null, on: false, error: null })
+  useEffect(() => {
+    if (!enabled) { setLive({ midi: null, on: false, error: null }); return }
+    let stop = false
+    let close: (() => void) | null = null
+    ;(async () => {
+      try {
+        const mic = await openMic(2048)
+        if (stop) { mic.close(); return }
+        close = mic.close
+        const tracker = new PitchTracker(mic.ctx.sampleRate)
+        const buf = new Float32Array(2048)
+        const t0 = performance.now()
+        while (!stop && performance.now() - t0 < 350) {   // learn the room's noise first
+          mic.analyser.getFloatTimeDomainData(buf); tracker.calibrate(buf)
+          await new Promise(r => setTimeout(r, 25))
+        }
+        setLive({ midi: null, on: true, error: null })
+        let lastUi = 0
+        while (!stop) {
+          mic.analyser.getFloatTimeDomainData(buf)
+          const fr = tracker.process(buf)
+          const t = performance.now() / 1000
+          frames.current.push({ t, midi: fr.midi })
+          if (frames.current.length > 8000) frames.current.splice(0, 2000)
+          if (t - lastUi > 0.07) { lastUi = t; setLive(l => ({ ...l, midi: fr.midi })) }
+          await new Promise(r => setTimeout(r, 25))
+        }
+      } catch {
+        setLive({ midi: null, on: false, error: 'マイクにアクセスできません。ブラウザの権限を確認してください。' })
+      }
+    })()
+    return () => { stop = true; close?.() }
+  }, [enabled])
+  return { frames, live }
+}
+
+/** Score each played note by the voice heard from its key press until the next one. */
+function scoreSinging(notes: { midi: number }[], presses: number[], frames: VoiceFrame[]) {
+  return notes.map((n, i) => {
+    const a = presses[i] + 0.12
+    const b = i + 1 < presses.length ? Math.min(presses[i + 1], presses[i] + 2.5) : presses[i] + 1.5
+    const fs = frames.filter(f => f.t >= a && f.t <= b)
+    if (!fs.length) return { score: 0, cents: null as number | null }
+    let sum = 0
+    const cs: number[] = []
+    for (const f of fs) {
+      if (f.midi === null) continue
+      const c = foldCents((f.midi - n.midi) * 100)
+      sum += Math.max(0, 100 - Math.max(0, Math.abs(c) - 20) * 1.3)
+      if (Math.abs(c) < 250) cs.push(c)
+    }
+    return { score: Math.round(sum / fs.length), cents: cs.length >= 2 ? Math.round(cs.reduce((x, y) => x + y, 0) / cs.length) : null }
+  })
+}
+
+function PitchMeter({ target, sung }: { target: number; sung: number | null }) {
+  const c = sung === null ? null : foldCents((sung - target) * 100)
+  const clamp = c === null ? 0 : Math.max(-100, Math.min(100, c))
+  const color = c === null ? '#475569' : Math.abs(c) <= 25 ? '#4ade80' : Math.abs(c) <= 50 ? '#facc15' : '#f87171'
+  return (
+    <div className="ps-meter">
+      <div className="ps-target">
+        <span className="ps-label">歌う音</span><b>{PC_JP[((target % 12) + 12) % 12]}</b>
+        <span className="ps-label">あなたの声</span>
+        <b style={{ color }}>{sung === null ? '—' : PC_JP[((Math.round(sung) % 12) + 12) % 12]}</b>
+        <span className="ps-cents" style={{ color }}>{c === null ? '' : Math.abs(c) <= 25 ? '✓ ぴったり' : `${c > 0 ? '+' : ''}${c}¢ ${c > 0 ? '高い' : '低い'}`}</span>
+      </div>
+      <div className="lp-gauge-wrap">
+        <span className="lp-gauge-lbl low">低い</span>
+        <div className="lp-gauge">
+          <div className="lp-gauge-zone" />
+          <div className="lp-gauge-center" />
+          {c !== null && <div className="lp-gauge-dot" style={{ left: `${50 + clamp * 0.48}%`, background: color, boxShadow: `0 0 8px ${color}` }} />}
+        </div>
+        <span className="lp-gauge-lbl high">高い</span>
+      </div>
+    </div>
+  )
+}
+
 function SongPlay() {
   const songs = useMemo(() => loadSongs().filter(s => s.sample || s.text), [])
   const [songId, setSongId] = useState(songs[0]?.id ?? '')
@@ -269,7 +360,13 @@ function SongPlay() {
   const maxM = notes.length ? Math.max(...notes.map(n => n.midi)) : 72
   const hi = Math.max(72, maxM + (isBlack(maxM + 1) ? 2 : 1))
   const hiWhite = isBlack(hi) ? hi + 1 : hi
-  const { play } = usePianoSound()
+  const { play: playTone } = usePianoSound()
+  const [sing, setSing] = useState(false)
+  const [pianoInSing, setPianoInSing] = useState(() => loadMonitor().earphones)
+  const { frames, live } = useSingAlong(sing)
+  const presses = useRef<number[]>([])
+  // Through a speaker the piano would be heard by the mic as "perfect singing", so it is muted by default
+  const play = (m: number, dur = 0.9, when = 0) => { if (!sing || pianoInSing) playTone(m, dur, when) }
   const [pos, setPos] = useState(0)
   const [miss, setMiss] = useState(0)
   const [flash, setFlash] = useState<{ m: number; c: string } | null>(null)
@@ -277,7 +374,9 @@ function SongPlay() {
   const logged = useRef(false)
   const finished = pos >= notes.length && notes.length > 0
 
-  useEffect(() => { setPos(0); setMiss(0); logged.current = false }, [songId])
+  const restart = () => { setPos(0); setMiss(0); logged.current = false; presses.current = []; setSung(null) }
+  const [sung, setSung] = useState<{ score: number; cents: number | null }[] | null>(null)
+  useEffect(() => { restart() }, [songId, sing])   // eslint-disable-line react-hooks/exhaustive-deps
 
   const press = (m: number) => {
     play(m, 0.7)
@@ -285,6 +384,7 @@ function SongPlay() {
     if (pos === 0 && miss === 0) t0.current = performance.now()
     if (m === notes[pos].midi) {
       setFlash({ m, c: '#4ade80' })
+      presses.current[pos] = performance.now() / 1000
       setPos(p => p + 1)
     } else {
       setFlash({ m, c: '#f87171' })
@@ -298,8 +398,18 @@ function SongPlay() {
     if (finished && !logged.current) {
       logged.current = true
       appendLog({ date: new Date().toISOString(), kind: 'piano', exercise: 'piano', score: accuracy, seconds: Math.round((performance.now() - t0.current) / 1000) })
+      if (sing) {
+        // wait for the last note's singing to be heard, then score the voice
+        const id = setTimeout(() => {
+          const r = scoreSinging(notes, presses.current, frames.current)
+          setSung(r)
+          const avg = Math.round(r.reduce((a, x) => a + x.score, 0) / (r.length || 1))
+          appendLog({ date: new Date().toISOString(), kind: 'song', exercise: 'song', score: avg, seconds: Math.round((performance.now() - t0.current) / 1000) })
+        }, 1600)
+        return () => clearTimeout(id)
+      }
     }
-  }, [finished, accuracy])
+  }, [finished, accuracy])   // eslint-disable-line react-hooks/exhaustive-deps
 
   const marks = new Map<number, string>()
   if (!finished && notes[pos]) marks.set(notes[pos].midi, 'rgba(0,229,255,.75)')
@@ -309,7 +419,8 @@ function SongPlay() {
   const listen = () => {
     const beat = 60 / (song?.bpm ?? 90)
     const first = notes[0]?.start ?? 0
-    notes.forEach(n => play(n.midi, Math.max(0.15, n.len * beat * 0.9), (n.start - first) * beat))
+    // the example is always audible (it is played before singing, not while the mic is judging)
+    notes.forEach(n => playTone(n.midi, Math.max(0.15, n.len * beat * 0.9), (n.start - first) * beat))
   }
 
   return (
@@ -321,12 +432,28 @@ function SongPlay() {
           </select>
         </label>
         <button className="kp-stop-btn vt-ghost" onClick={listen}>🔊 お手本を聴く</button>
+        <button className={`vt-chip ${sing ? 'selected' : ''}`} onClick={() => setSing(v => !v)}>🎤 歌いながら弾く{sing ? '（オン）' : ''}</button>
       </div>
+      {sing && (
+        <div className="ps-box">
+          {live.error && <div className="kp-error">⚠ {live.error}</div>}
+          {!live.error && !live.on && <div className="pp-msg">🎤 マイクを準備中…（静かに）</div>}
+          {live.on && !finished && notes.length > 0 && <PitchMeter target={notes[Math.max(0, pos - 1)].midi} sung={live.midi} />}
+          <div className="vt-routine-opts">
+            <span>ピアノの音</span>
+            <button className={`vt-chip ${pianoInSing ? 'selected' : ''}`} onClick={() => setPianoInSing(true)}>鳴らす（イヤホン）</button>
+            <button className={`vt-chip ${!pianoInSing ? 'selected' : ''}`} onClick={() => setPianoInSing(false)}>消す（スピーカー）</button>
+          </div>
+          <div className="vt-legend">鍵盤を押したら、その音を歌って伸ばしましょう。次の鍵盤を押すまでの声で音程を見ます。スピーカーでピアノを鳴らすと、マイクがピアノの音を声と間違えるので「消す」にしてください。</div>
+        </div>
+      )}
       <div className="pp-msg">
         {finished
           ? <>🎉 弾けました！ 正確さ <b style={{ color: scoreColor(accuracy) }}>{accuracy}%</b>（ミス {miss}回）</>
           : <>光っている鍵盤を押すと進みます。間違えても待ってくれます。（{pos}/{notes.length}）</>}
       </div>
+      {sing && finished && !sung && <div className="pp-msg">🎤 歌の音程を集計中…</div>}
+      {sung && <SingResult notes={notes} sung={sung} />}
       <div className="pp-next">
         {upcoming.map((n, i) => (
           <span key={i} className={i === 0 ? 'now' : ''}>{n.lyric ?? PC_JP[n.midi % 12]}</span>
@@ -334,8 +461,39 @@ function SongPlay() {
       </div>
       <Keyboard lo={lo} hi={hiWhite} marks={marks} onPress={press} focus={finished ? undefined : notes[pos]?.midi} />
       <div className="vt-routine-nav">
-        <button className="kp-stop-btn vt-ghost" onClick={() => { setPos(0); setMiss(0); logged.current = false }}>↺ 最初から</button>
+        <button className="kp-stop-btn vt-ghost" onClick={restart}>↺ 最初から</button>
       </div>
+    </div>
+  )
+}
+
+function SingResult({ notes, sung }: { notes: { midi: number; lyric?: string }[]; sung: { score: number; cents: number | null }[] }) {
+  const avg = Math.round(sung.reduce((a, x) => a + x.score, 0) / (sung.length || 1))
+  const withC = sung.map((x, i) => ({ ...x, i })).filter(x => x.cents !== null) as { score: number; cents: number; i: number }[]
+  const worst = [...withC].filter(x => Math.abs(x.cents) > 25).sort((a, b) => Math.abs(b.cents) - Math.abs(a.cents)).slice(0, 3)
+  const mean = withC.length ? Math.round(withC.reduce((a, x) => a + x.cents, 0) / withC.length) : null
+  const silent = sung.filter(x => x.cents === null).length
+  return (
+    <div className="vt-results">
+      <div className="vt-score-head">
+        <span className="vt-sub-title">🎤 歌の音程</span>
+        <span className="vt-score-big" style={{ color: scoreColor(avg) }}>{avg}</span><span className="vt-score-unit">点</span>
+      </div>
+      <div className="ps-strip">
+        {notes.map((n, i) => (
+          <span key={i} title={sung[i].cents === null ? '声なし' : `${sung[i].cents}¢`}
+            style={{ background: sung[i].cents === null ? '#334155' : scoreColor(sung[i].score) }}>{n.lyric ?? PC_JP[n.midi % 12]}</span>
+        ))}
+      </div>
+      <ul className="vt-tips">
+        {mean !== null && mean < -15 && <li>💡 全体的に {mean}¢ 低め（フラット）です。ピアノの音をよく聴いて、少し上を狙うイメージで。</li>}
+        {mean !== null && mean > 15 && <li>💡 全体的に +{mean}¢ 高め（シャープ）です。力まずに、ピアノの音に寄り添うように。</li>}
+        {worst.map(w => (
+          <li key={w.i}>💡 {w.i + 1}音目の「{notes[w.i].lyric ?? PC_JP[notes[w.i].midi % 12]}」が {w.cents > 0 ? '+' : ''}{w.cents}¢ {w.cents > 0 ? '高め' : '低め'}でした。</li>
+        ))}
+        {silent > sung.length * 0.3 && <li>💡 声が拾えていない音が多めです（{silent}音）。鍵盤を押したら、次を押すまで声を伸ばしましょう。</li>}
+        {!worst.length && mean !== null && Math.abs(mean) <= 15 && <li>💡 弾きながらでも音程がしっかり取れています！</li>}
+      </ul>
     </div>
   )
 }
