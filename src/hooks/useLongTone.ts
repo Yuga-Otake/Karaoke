@@ -4,7 +4,7 @@ import { Meter, EMPTY_METER } from './useWarmup'
 import { openMic, scheduleTone } from '../utils/audioUtils'
 import { foldCents, appendLog } from '../utils/vocalExercises'
 import { loadMonitor } from '../utils/monitor'
-import { measureSpectrum, hnrFromAperiodicity, analyzeQuality, QualityReport } from '../utils/voiceQuality'
+import { measureSpectrum, hnrFromAperiodicity, analyzeQuality, withGlottal, QualityReport } from '../utils/voiceQuality'
 import { analyzeGlottal } from '../utils/glottal'
 import { SnapshotCollector } from '../utils/snapshots'
 
@@ -193,7 +193,7 @@ export function useLongTone() {
 
     const result = analyzeLongTone(liveRef.current.frames, targetSec)
     result.quality = analyzeQuality(liveRef.current.frames, undefined, { sustain: true })
-    result.quality.glottal = analyzeGlottal(snaps.snaps, ctx.sampleRate)
+    withGlottal(result.quality, analyzeGlottal(snaps.snaps, ctx.sampleRate))
     if (result.duration > 0.5) {
       appendLog({
         date: new Date().toISOString(),

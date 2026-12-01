@@ -94,7 +94,7 @@ function advice(mode: FoldMode): { cause: string; steps: string[]; goal: string 
       '音量を2割くらい下げて歌ってみる。大きな声＝押しつけになりやすい',
       'あくびの始まりのように喉の奥を広げて、首や肩の力を抜く',
     ],
-    goal: '閉じる速さの値が 0.10〜0.17 の緑のゾーンに入るのが目安です。',
+    goal: '閉じる速さの値が 0.11〜0.175 の緑のゾーンに入るのが目安です。',
   }
   if (mode === 'breathy') return {
     cause: '声帯が最後まで閉じきらず、すき間から息がもれています。声に芯が出にくく、息もすぐ足りなくなりがちです。',
@@ -122,12 +122,30 @@ export function GlottalSim({ g }: { g: GlottalReport }) {
   const a = advice(mode)
   const pos = (v: number) => Math.max(3, Math.min(97, ((v - 0.03) / (0.27 - 0.03)) * 100))
   const slow = Math.round(g.f0 * CYCLE_SEC)
+  if (!g.reliable) {
+    return (
+      <div className="gs">
+        <div className="vt-sub-title">🔍 声帯シミュレーション（音から逆算）</div>
+        <div className="vd-caption">
+          この録音では、声帯の動きを確実に推定できませんでした（声帯が閉じている区間が波形から読み取れませんでした）。
+          判定がずれるのを避けるため、今回は結果を表示しません。
+        </div>
+        <ul className="vt-tips">
+          <li>💡 「ア」の母音で、同じ高さ・同じ大きさのまま3秒以上まっすぐ伸ばす</li>
+          <li>💡 静かな場所で、口から20cmくらい離して歌う（イヤホンのマイクより本体のマイクがおすすめ）</li>
+          <li>💡 高すぎる音（目安：約450Hz以上）は避けて、話し声に近い高さで</li>
+        </ul>
+      </div>
+    )
+  }
   return (
     <div className="gs">
       <div className="vt-sub-title">🔍 声帯シミュレーション（音から逆算）</div>
       <div className="vd-caption">
         録った声から、喉と口の響きを計算で取り除いて、声帯を通る<b>空気の流れ</b>を推定しました。
         実際は1秒に約{g.f0}回振動しているのを、約{slow}倍のスローで再生しています。
+        {g.micFc > 0 && <>（マイクの低音カット 約{g.micFc}Hz を補正して計算）</>}
+        {g.micFc >= 150 && <><br />⚠ このマイクは低い音を強くカットしているため、補正しても押しつけ気味の声が「ちょうどいい」寄りに出ることがあります。本体のマイクで、口から20cmほど離して歌うと精度が上がります。</>}
       </div>
       <FoldAnimation g={g} playing={playing} />
       <div className="gs-legend">
@@ -139,8 +157,8 @@ export function GlottalSim({ g }: { g: GlottalReport }) {
       <div className="qp-row">
         <div className="qp-head"><span>声帯の閉じ方（閉じる速さ NAQ {g.naq}）</span><b style={{ color: MODE_COLOR[mode] }}>{MODE_LABEL[mode]}</b></div>
         <div className="qp-track">
-          <span className="qp-zone" style={{ left: 0, width: `${pos(0.1)}%`, background: 'rgba(248,113,113,.3)' }} />
-          <span className="qp-zone" style={{ left: `${pos(0.1)}%`, width: `${pos(0.175) - pos(0.1)}%`, background: 'rgba(74,222,128,.35)' }} />
+          <span className="qp-zone" style={{ left: 0, width: `${pos(0.11)}%`, background: 'rgba(248,113,113,.3)' }} />
+          <span className="qp-zone" style={{ left: `${pos(0.11)}%`, width: `${pos(0.175) - pos(0.11)}%`, background: 'rgba(74,222,128,.35)' }} />
           <span className="qp-zone" style={{ left: `${pos(0.175)}%`, width: `${100 - pos(0.175)}%`, background: 'rgba(250,204,21,.3)' }} />
           <span className="qp-dot" style={{ left: `${pos(g.naq)}%` }} />
         </div>
@@ -148,7 +166,7 @@ export function GlottalSim({ g }: { g: GlottalReport }) {
       </div>
       <div className="qp-expr">
         <div><span>閉じている時間（参考）</span><b>振動の約{Math.round(g.cq * 100)}%</b></div>
-        <div><span>分析した振動</span><b>{g.cycles}回{g.reliable ? '' : '（少なめ・参考値）'}</b></div>
+        <div><span>分析した振動</span><b>{g.cycles}回</b></div>
       </div>
 
       {g.f1 && g.f2 && (

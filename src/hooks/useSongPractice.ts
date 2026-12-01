@@ -3,7 +3,7 @@ import { PitchTracker } from '../utils/pitchTracker'
 import { openMic, scheduleTone, scheduleClick, createRecorder } from '../utils/audioUtils'
 import { foldCents, appendLog } from '../utils/vocalExercises'
 import { Meter, EMPTY_METER } from './useWarmup'
-import { measureSpectrum, hnrFromAperiodicity, analyzeQuality, QualityReport, QFrame } from '../utils/voiceQuality'
+import { measureSpectrum, hnrFromAperiodicity, analyzeQuality, withGlottal, QualityReport, QFrame } from '../utils/voiceQuality'
 import { analyzeGlottal } from '../utils/glottal'
 import { SnapshotCollector } from '../utils/snapshots'
 
@@ -240,7 +240,7 @@ export function useSongPractice() {
     if (!listenOnly) {
       const r = scoreTake(timed, liveRef.current.frames)
       r.quality = analyzeQuality(liveRef.current.frames, timed)
-      r.quality.glottal = analyzeGlottal(snaps.snaps, ctx.sampleRate)
+      withGlottal(r.quality, analyzeGlottal(snaps.snaps, ctx.sampleRate))
       r.notes.forEach(n => liveRef.current.scores.set(n.idx, n.score))
       setResult(r)
       const blob = chunks.length ? new Blob(chunks, { type: chunks[0].type || recorder?.mimeType || 'audio/mp4' }) : null

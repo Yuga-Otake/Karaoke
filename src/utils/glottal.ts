@@ -16,8 +16,9 @@ export interface GlottalReport {
   f1: number | null
   f2: number | null
   cycles: number           // cycles analysed
-  reliable: boolean        // enough consistent cycles and f0 low enough for inverse filtering
+  reliable: boolean        // enough consistent cycles, a visible closed phase, f0 low enough
   f0: number
+  micFc: number            // low-cut of the recording chain that was compensated (Hz, 0 = none)
 }
 
 const TARGET_FS = 16000
@@ -56,6 +57,35 @@ function highpass(x: Float64Array): Float64Array {
   let px = 0, py = 0
   for (let i = 0; i < x.length; i++) { py = x[i] - px + 0.996 * py; px = x[i]; y[i] = py }
   return y
+}
+
+/**
+ * Undo a 2nd-order Butterworth high-pass at `fc` (phone mics and voice processing cut the lows,
+ * which bends the flow pulse and hides the closed phase). The double integrator is kept stable
+ * with poles at ρ = 0.995.
+ */
+export type MicCut = { fc: number; kind: 'b2' | 'b2q' | 'b1' }
+
+function undoHighpass(y: Float64Array, cut: MicCut, fs: number): Float64Array {
+  if (!cut.fc) return y
+  const rho = 0.995
+  const x = new Float64Array(y.length)
+  const w = Math.tan((Math.PI * cut.fc) / fs)
+  if (cut.kind === 'b1') {
+    // 1st-order: y[n] = a (y[n-1] + x[n] - x[n-1]), a = 1/(1+w)
+    const a = 1 / (1 + w)
+    for (let i = 0; i < y.length; i++) x[i] = rho * (x[i - 1] ?? 0) + y[i] / a - (y[i - 1] ?? 0)
+  } else {
+    // 2nd-order: Butterworth (Q 0.707) or slightly resonant (Q 1.1, like many voice chains / Web Audio)
+    const q = cut.kind === 'b2' ? Math.SQRT1_2 : 1.1
+    const n = 1 / (1 + w / q + w * w)
+    const b0 = n, a1 = 2 * (w * w - 1) * n, a2 = (1 - w / q + w * w) * n
+    for (let i = 0; i < y.length; i++) {
+      const v = (y[i] + a1 * (y[i - 1] ?? 0) + a2 * (y[i - 2] ?? 0)) / b0
+      x[i] = v + 2 * rho * (x[i - 1] ?? 0) - rho * rho * (x[i - 2] ?? 0)
+    }
+  }
+  return highpass(x)   // remove the slow drift the near-integrator leaves
 }
 
 /** LPC coefficients [1, a1..ap] (autocorrelation method, Hann window, Levinson–Durbin). */
@@ -140,12 +170,10 @@ function formants(a: Float64Array, fs: number): { f1: number | null; f2: number 
 
 // ─── IAIF on one snapshot ────────────────────────────────────────────────────
 
-interface SnapshotResult { naq: number[]; cq: number[]; pulses: number[][]; f1: number | null; f2: number | null }
+interface SnapshotResult { naq: number[]; cq: number[]; sag: number[]; pulses: number[][]; f1: number | null; f2: number | null }
 
-function analyzeSnapshot(raw: Float32Array, sampleRate: number, f0: number): SnapshotResult | null {
-  const factor = Math.max(1, Math.round(sampleRate / TARGET_FS))
-  const fs = sampleRate / factor
-  const s = highpass(decimate(raw, factor))
+function analyzeSnapshot(base: Float64Array, fs: number, f0: number, cut: MicCut): SnapshotResult | null {
+  const s = undoHighpass(base, cut, fs)
   const p = Math.round(fs / 1000)     // vocal tract order (16 at 16 kHz; higher orders start modelling harmonics)
 
   const ag1 = lpc(s, 1)
@@ -177,7 +205,7 @@ function analyzeSnapshot(raw: Float32Array, sampleRate: number, f0: number): Sna
     gcis.push(best)
   }
 
-  const out: SnapshotResult = { naq: [], cq: [], pulses: [], ...formants(avt2, fs) }
+  const out: SnapshotResult = { naq: [], cq: [], sag: [], pulses: [], ...formants(avt2, fs) }
   for (let c = 0; c + 1 < gcis.length; c++) {
     const st = gcis[c], en = gcis[c + 1], len = en - st
     if (len < T * 0.7 || len > T * 1.3) continue
@@ -189,6 +217,11 @@ function analyzeSnapshot(raw: Float32Array, sampleRate: number, f0: number): Sna
     if (fac <= 0 || dpeak <= 0) continue
     out.naq.push(fac / (dpeak * len))
     out.cq.push(seg.filter(v => v - mn < 0.1 * fac).length / seg.length)
+    // right after closure the flow should stay flat at its base; a low cut makes it sag and bounce
+    const k = Math.max(2, Math.round(len * 0.12))
+    let dev = 0
+    for (let i = 1; i <= k; i++) dev += Math.abs(seg[i] - seg[0])
+    out.sag.push(dev / k / fac)
     out.pulses.push(Array.from({ length: 64 }, (_, k) => (seg[Math.round((k / 63) * len)] - mn) / fac))
   }
   return out.naq.length ? out : null
@@ -196,33 +229,61 @@ function analyzeSnapshot(raw: Float32Array, sampleRate: number, f0: number): Sna
 
 const median = (a: number[]) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)] }
 
-/** Analyse several short, steady voice snapshots (each ~4096 samples) of one take. */
-export function analyzeGlottal(snaps: { buf: Float32Array; f0: number }[], sampleRate: number): GlottalReport | null {
-  const naq: number[] = [], cq: number[] = [], pulses: number[][] = [], f1s: number[] = [], f2s: number[] = [], f0s: number[] = []
+/** Candidate low-cut frequencies of the recording chain; the one giving the flattest closed phase wins. */
+const MIC_CANDIDATES: MicCut[] = [{ fc: 0, kind: 'b2' }]
+for (const kind of ['b2', 'b2q', 'b1'] as const) for (const fc of [60, 100, 150, 220, 300]) MIC_CANDIDATES.push({ fc, kind })
+export const TUNE = { criterion: 'cq' as 'sag' | 'cq' }
+
+function runAll(snaps: { base: Float64Array; f0: number }[], fs: number, cut: MicCut) {
+  const naq: number[] = [], cq: number[] = [], sag: number[] = [], pulses: number[][] = [], f1s: number[] = [], f2s: number[] = [], f0s: number[] = []
   for (const s of snaps) {
     if (s.f0 < 70 || s.f0 > 600) continue
-    const r = analyzeSnapshot(s.buf, sampleRate, s.f0)
+    const r = analyzeSnapshot(s.base, fs, s.f0, cut)
     if (!r) continue
-    naq.push(...r.naq); cq.push(...r.cq); pulses.push(...r.pulses); f0s.push(s.f0)
+    naq.push(...r.naq); cq.push(...r.cq); sag.push(...r.sag); pulses.push(...r.pulses); f0s.push(s.f0)
     if (r.f1) f1s.push(r.f1)
     if (r.f2) f2s.push(r.f2)
   }
-  if (naq.length < 4) return null
+  return { naq, cq, sag, pulses, f1s, f2s, f0s }
+}
+
+/** Analyse several short, steady voice snapshots (each ~4096 samples) of one take. */
+export function analyzeGlottal(snaps: { buf: Float32Array; f0: number }[], sampleRate: number): GlottalReport | null {
+  // Try undoing each plausible mic low-cut and keep the one whose pulses have the clearest closed phase
+  // decimate once; every candidate starts from the same 16 kHz signal
+  const factor = Math.max(1, Math.round(sampleRate / TARGET_FS))
+  const fs = sampleRate / factor
+  const bases = snaps.filter(s => s.f0 >= 70 && s.f0 <= 600).map(s => ({ base: highpass(decimate(s.buf, factor)), f0: s.f0 }))
+  let best: ReturnType<typeof runAll> | null = null, bestScore = -Infinity, micFc = 0
+  for (const cut of MIC_CANDIDATES) {
+    const fc = cut.fc
+    const r = runAll(bases, fs, cut)
+    if (r.naq.length < 4) continue
+    const score = TUNE.criterion === 'cq' ? median(r.cq) - fc / 20000 : -median(r.sag) - fc / 40000   // tiny bias towards less correction
+    if (score > bestScore) { bestScore = score; best = r; micFc = fc }
+  }
+  if (!best) return null
+  const { naq, cq, pulses, f1s, f2s, f0s } = best
   const mNaq = median(naq)
   // representative pulse: point-wise median of the cycles closest to the median NAQ
   const order = naq.map((v, i) => ({ d: Math.abs(v - mNaq), i })).sort((a, b) => a.d - b.d).slice(0, Math.max(3, Math.floor(naq.length / 3)))
   const pulse = Array.from({ length: 64 }, (_, k) => median(order.map(o => pulses[o.i][k])))
   const spread = median(naq.map(v => Math.abs(v - mNaq))) / mNaq
   const f0 = median(f0s)
+  const mCq = median(cq)
   return {
     naq: Math.round(mNaq * 1000) / 1000,
-    cq: Math.round(median(cq) * 100) / 100,
+    cq: Math.round(mCq * 100) / 100,
     pulse,
     f1: f1s.length ? Math.round(median(f1s)) : null,
     f2: f2s.length ? Math.round(median(f2s)) : null,
     cycles: naq.length,
-    reliable: naq.length >= 8 && spread < 0.35 && f0 <= 450,
+    // a believable pulse has a visible closed phase; without one the estimate is not trustworthy
+    // …and a first formant well above the pitch: a low F1 (vowels イ・ウ) defeats the vocal-tract estimate
+    reliable: naq.length >= 8 && spread < 0.35 && f0 <= 450 && mCq >= 0.15
+      && (f1s.length === 0 || median(f1s) >= 400),
     f0: Math.round(f0),
+    micFc,
   }
 }
 
@@ -239,5 +300,5 @@ export function referencePulse(): number[] {
 export type FoldMode = 'pressed' | 'balanced' | 'breathy'
 export function foldModeOf(naq: number): FoldMode {
   // thresholds calibrated on synthetic voices (this estimator reads ~0.01–0.04 above the true NAQ)
-  return naq < 0.1 ? 'pressed' : naq > 0.175 ? 'breathy' : 'balanced'
+  return naq < 0.11 ? 'pressed' : naq > 0.175 ? 'breathy' : 'balanced'
 }
