@@ -9,7 +9,7 @@
 //  • SPR     singing power ratio: strongest peak at 2–4 kHz minus strongest at 0–2 kHz.
 //            Closer to 0 → more "ring" (響き, singer's formant).
 
-import type { GlottalReport } from './glottal'
+import { GlottalReport, foldModeOf, FoldMode } from './glottal'
 
 export interface QFrame {
   t: number
@@ -192,11 +192,30 @@ export function rangeLabel(lo: number, hi: number) {
   return `${nm(lo)}〜${nm(hi)}`
 }
 
+/**
+ * Pressed / balanced / breathy, from a single source so the panel never contradicts itself:
+ * the inverse-filtering estimate when it is reliable (it compensates the mic's low cut),
+ * otherwise H1–H2 (which a mic's low cut pushes towards "pressed").
+ */
+export function pressVerdict(r: QualityReport): { mode: FoldMode | null; source: 'glottal' | 'h1h2' } {
+  if (r.glottal?.reliable) return { mode: foldModeOf(r.glottal.naq), source: 'glottal' }
+  if (r.h1h2 === null) return { mode: null, source: 'h1h2' }
+  return { mode: r.h1h2 < -3 ? 'pressed' : r.h1h2 > 12 ? 'breathy' : 'balanced', source: 'h1h2' }
+}
+
+/** Attach the glottal estimate and rebuild the tips with it. */
+export function withGlottal(q: QualityReport, g: GlottalReport | null): QualityReport {
+  q.glottal = g
+  q.tips = qualityTips(q)
+  return q
+}
+
 function qualityTips(r: QualityReport): string[] {
   const t: string[] = []
   if (r.frames < 20) return ['声の分析に十分な長さがありませんでした。もう少し長く歌ってみてください。']
-  if (r.h1h2 !== null && r.h1h2 < -3) t.push('声が詰まり気味です（喉に力が入っている可能性）。あくびをする時の喉の開き方で、息を流しながら歌いましょう。')
-  else if (r.h1h2 !== null && r.h1h2 > 12) t.push('息もれが多めの声です。ハミングや「ン」で声の芯（声帯がしっかり閉じた感覚）をつかみましょう。')
+  const v = pressVerdict(r).mode
+  if (v === 'pressed') t.push('声が詰まり気味です（喉に力が入っている可能性）。あくびをする時の喉の開き方で、息を流しながら歌いましょう。')
+  else if (v === 'breathy') t.push('息もれが多めの声です。ハミングや「ン」で声の芯（声帯がしっかり閉じた感覚）をつかみましょう。')
   if (r.pressTrend !== null && r.pressTrend < -5) t.push(`高い音ほど声が詰まっていきます（力みの典型的なクセ）。高い音で喉を上げない・押さないように。リップロールで高音を練習するか、キーを下げてみましょう。`)
   if (r.hnr !== null && r.hnr < 10) t.push('かすれ・雑音っぽさが多めです。喉の疲れや乾燥、息もれが原因のことがあります。水分をとり、無理せず休みましょう。')
   if (r.spr !== null && r.spr < -32) t.push('響きが少なめ（こもり気味）です。口を縦に開け、声を顔の前に響かせるイメージで。')

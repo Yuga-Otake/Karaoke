@@ -1,4 +1,4 @@
-import { QualityReport, rangeLabel } from '../utils/voiceQuality'
+import { QualityReport, rangeLabel, pressVerdict } from '../utils/voiceQuality'
 import { VoiceDiagrams } from './VoiceDiagrams'
 import { GlottalSim } from './GlottalSim'
 
@@ -27,10 +27,6 @@ function Gauge({ value, min, max, zones, left, right }: {
 
 const GOOD = 'rgba(74,222,128,.35)', MID = 'rgba(250,204,21,.3)', BAD = 'rgba(248,113,113,.3)'
 
-function pressLabel(v: number | null) {
-  if (v === null) return '—'
-  return v < -3 ? '詰まり気味（力み）' : v > 12 ? '息もれ気味' : 'ちょうどいい'
-}
 function hnrLabel(v: number | null) {
   if (v === null) return '—'
   return v >= 18 ? '澄んでいる' : v >= 10 ? 'ややかすれ' : 'かすれ気味'
@@ -47,9 +43,23 @@ export function QualityPanel({ q }: { q: QualityReport }) {
       <div className="vt-sub-title">🔬 声の質・表現（目安）</div>
 
       <div className="qp-row">
-        <div className="qp-head"><span>力み ⇔ 息もれ</span><b>{pressLabel(q.h1h2)}</b></div>
-        <Gauge value={q.h1h2} min={-12} max={22} left="詰まった声" right="息っぽい声"
-          zones={[{ to: -3, color: BAD }, { to: 12, color: GOOD }, { to: 22, color: MID }]} />
+        {(() => {
+          const v = pressVerdict(q)
+          const label = v.mode === 'pressed' ? '詰まり気味（力み）' : v.mode === 'breathy' ? '息もれ気味' : v.mode ? 'ちょうどいい' : '—'
+          return v.source === 'glottal' && q.glottal ? (
+            <>
+              <div className="qp-head"><span>力み ⇔ 息もれ <small className="qp-src">声帯シミュレーションより</small></span><b>{label}</b></div>
+              <Gauge value={q.glottal.naq} min={0.03} max={0.27} left="詰まった声" right="息っぽい声"
+                zones={[{ to: 0.11, color: BAD }, { to: 0.175, color: GOOD }, { to: 0.27, color: MID }]} />
+            </>
+          ) : (
+            <>
+              <div className="qp-head"><span>力み ⇔ 息もれ <small className="qp-src">倍音の強さより</small></span><b>{label}</b></div>
+              <Gauge value={q.h1h2} min={-12} max={22} left="詰まった声" right="息っぽい声"
+                zones={[{ to: -3, color: BAD }, { to: 12, color: GOOD }, { to: 22, color: MID }]} />
+            </>
+          )
+        })()}
       </div>
       <div className="qp-row">
         <div className="qp-head"><span>声の澄み</span><b>{hnrLabel(q.hnr)}</b></div>
@@ -68,13 +78,21 @@ export function QualityPanel({ q }: { q: QualityReport }) {
             <span>音の高さ別の力み</span>
             <b>{q.pressTrend !== null && q.pressTrend < -5 ? '⚠ 高音で詰まる傾向' : '✓ 大きな差なし'}</b>
           </div>
-          {q.byPitch.map(b => (
-            <div key={b.label} className="qp-pitch">
-              <span className="qp-pitch-lbl">{b.label}<small>{rangeLabel(b.lo, b.hi)}</small></span>
-              <Gauge value={b.h1h2} min={-12} max={22} left="" right=""
-                zones={[{ to: -3, color: BAD }, { to: 12, color: GOOD }, { to: 22, color: MID }]} />
-            </div>
-          ))}
+          {/* relative to your own low notes: a mic's low cut shifts every band alike, so only differences are shown */}
+          {q.byPitch.map((b, i) => {
+            const d = Math.round((b.h1h2 - q.byPitch[0].h1h2) * 10) / 10
+            return (
+              <div key={b.label} className="qp-pitch">
+                <span className="qp-pitch-lbl">{b.label}<small>{rangeLabel(b.lo, b.hi)}</small></span>
+                <div className="qp-pitch-g">
+                  <Gauge value={d} min={-12} max={12} left="" right=""
+                    zones={[{ to: -5, color: BAD }, { to: 5, color: GOOD }, { to: 12, color: MID }]} />
+                  <span className="qp-pitch-d">{i === 0 ? '基準' : d <= -5 ? `${d}dB 詰まる方向` : d >= 5 ? `+${d}dB 息っぽい方向` : '差なし'}</span>
+                </div>
+              </div>
+            )
+          })}
+          <div className="qp-ends"><span>← 低い音より詰まる</span><span>低い音より息っぽい →</span></div>
         </div>
       )}
 
