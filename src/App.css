@@ -2812,3 +2812,13 @@ button { font-family: inherit; cursor: pointer; }
 .pk-outer .pk-wrap { flex: 1; min-width: 0; }
 .pk-nav { flex: none; width: 28px; border-radius: 6px; border: 1px solid var(--border); background: rgba(255,255,255,.05); color: var(--cyan); font-size: 0.8rem; }
 .pk-nav:active { background: rgba(0,229,255,.15); }
+
+/* Sing while playing */
+.ps-box { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.6rem; border-radius: 0.6rem; background: rgba(168,85,247,.06); border: 1px solid rgba(168,85,247,.3); }
+.ps-meter { display: flex; flex-direction: column; gap: 0.35rem; min-height: 4.6rem; }
+.ps-target { display: flex; align-items: baseline; gap: 0.45rem; flex-wrap: wrap; }
+.ps-target b { font-size: 1.6rem; font-weight: 900; }
+.ps-label { font-size: 0.7rem; color: var(--muted); }
+.ps-cents { font-size: 0.85rem; font-weight: 700; margin-left: auto; }
+.ps-strip { display: flex; flex-wrap: wrap; gap: 3px; }
+.ps-strip span { font-size: 0.68rem; font-weight: 700; color: #0b1022; padding: 0.15rem 0.3rem; border-radius: 4px; min-width: 1.6rem; text-align: center; }
