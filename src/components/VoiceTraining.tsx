@@ -670,7 +670,7 @@ function BreathCanvas({ liveRef, active }: { liveRef: MutableRefObject<BreathLiv
 function breathTips(r: BreathResult, targetSec: number): string[] {
   const tips: string[] = []
   if (r.duration < targetSec * 0.6) tips.push('吐く息が早く尽きています。最初に勢いよく出しすぎず、細く一定に。お腹がゆっくり凹んでいくのを感じながら。')
-  if (r.volumeSd > 4) tips.push('息の強さが波打っています。歯の隙間から「スー」と、同じ音量を保つ意識で。')
+  if (r.volumeSd > 2) tips.push('息の強さが波打っています。歯の隙間から「スー」と、同じ音量を保つ意識で。')
   if (tips.length === 0) tips.push('一定で長いブレスです！目標秒数を伸ばしてみましょう。')
   return tips
 }
