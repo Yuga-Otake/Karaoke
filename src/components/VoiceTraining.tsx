@@ -891,7 +891,7 @@ function DailyRoutine({ range, onExit }: { range: VoiceRange; onExit: () => void
     if (stage.kind === 'breath') {
       panel = <BreathPanel key={runKey} preset={{ targetSec: targets.breath }} onDone={handleDone} />
     } else if (stage.kind === 'piano') {
-      panel = <EchoGame key={runKey} phrases={dailyPhrases()} onDone={handleDone} compact />
+      panel = <EchoGame key={runKey} phrases={dailyPhrases()} onDone={handleDone} compact singDefault />
     } else if (stage.kind === 'longtone') {
       panel = <LongTonePanel key={runKey} range={range} setRange={() => {}} onDone={handleDone}
         preset={{ midi: longToneMidi(stage, range), targetSec: stage.pitchOffset ? targets.longtoneHigh : targets.longtone }} />
