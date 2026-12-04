@@ -1,5 +1,4 @@
 import { useState, useRef, useCallback, useEffect } from 'react'
-import { computeRMS } from '../utils/pitchDetection'
 import { openMic } from '../utils/audioUtils'
 import { appendLog } from '../utils/vocalExercises'
 
@@ -28,7 +27,7 @@ export interface BreathLive {
 }
 
 const SAMPLE_MS = 30
-const SILENCE_END = 0.8
+const SILENCE_END = 1.0
 const WAIT_LIMIT = 8
 const MAX_SEC = 90
 const INHALE_SEC = 4
@@ -36,6 +35,37 @@ const INHALE_SEC = 4
 const INITIAL: BreathState = { phase: 'idle', countdown: 0, result: null, error: null }
 
 function mean(a: number[]) { return a.reduce((s, x) => s + x, 0) / (a.length || 1) }
+
+/**
+ * Score a long exhale from its loudness frames (exported for testing).
+ * `keepDb` is the lower "still exhaling" level: a thin, quiet stream that fades towards
+ * the end is good technique and must not be cut off early.
+ */
+export function scoreBreath(frames: { t: number; db: number }[], keepDb: number, targetSec: number): BreathResult {
+  const loudFrames = frames.filter(f => f.db > keepDb)
+  const duration = loudFrames.length ? loudFrames[loudFrames.length - 1].t : 0
+  // steadiness: ignore the first/last 10% (onset and running out of air), smooth out the
+  // frame-to-frame hiss jitter (0.3 s) and remove the slow natural fade (linear trend)
+  const body = loudFrames.filter(f => f.t > duration * 0.1 && f.t < duration * 0.9)
+  let volumeSd = 0
+  if (body.length > 8) {
+    const sm = body.map(f => mean(body.filter(g => Math.abs(g.t - f.t) <= 0.15).map(g => g.db)))
+    const ts = body.map(f => f.t)
+    const mt = mean(ts), md = mean(sm)
+    let num = 0, den = 0
+    for (let i = 0; i < sm.length; i++) { num += (ts[i] - mt) * (sm[i] - md); den += (ts[i] - mt) ** 2 }
+    const k = den ? num / den : 0
+    const res = sm.map((v, i) => v - (md + k * (ts[i] - mt)))
+    volumeSd = Math.sqrt(mean(res.map(x => x * x)))
+  }
+  const scores = {
+    duration: Math.round(Math.min(100, (duration / targetSec) * 100)),
+    // the slow fade and hiss jitter are already removed, so what is left is real wavering
+    steadiness: Math.round(Math.max(0, 100 - Math.max(0, volumeSd - 1) * 12)),
+  }
+  const total = duration < 1 ? 0 : Math.round(scores.duration * 0.6 + scores.steadiness * 0.4)
+  return { duration: Math.round(duration * 10) / 10, volumeSd: Math.round(volumeSd * 10) / 10, scores, total }
+}
 
 export function useBreath() {
   const [state, setState] = useState<BreathState>(INITIAL)
@@ -68,10 +98,16 @@ export function useBreath() {
     }
     closeRef.current = mic.close
     const { ctx, analyser } = mic
-    const buf = new Float32Array(analyser.fftSize)
+    // "スー" is hiss at 2.5–8 kHz; room noise (AC, traffic, hum) sits mostly lower,
+    // so measuring that band lets even a thin, quiet stream stand out from the room
+    const spec = new Float32Array(analyser.frequencyBinCount)
+    const binHz = ctx.sampleRate / analyser.fftSize
+    const b0 = Math.round(2500 / binHz), b1 = Math.min(spec.length - 1, Math.round(8000 / binHz))
     const dbNow = () => {
-      analyser.getFloatTimeDomainData(buf)
-      return 20 * Math.log10(Math.max(computeRMS(buf), 1e-5))
+      analyser.getFloatFrequencyData(spec)
+      let p = 0
+      for (let i = b0; i <= b1; i++) p += Math.pow(10, spec[i] / 10)
+      return 10 * Math.log10(Math.max(p, 1e-12))
     }
     const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
@@ -82,8 +118,9 @@ export function useBreath() {
     if (stopRef.current) return
     noise.sort((a, b) => a - b)
     const floor = noise[Math.floor(noise.length * 0.8)] ?? -60
-    const thresholdDb = Math.max(floor + 8, -52)
-    liveRef.current = { frames: [], thresholdDb, start: null, ctx, targetSec }
+    const thresholdDb = floor + 6      // start: a clear breath sound
+    const keepDb = floor + 3           // continue: still exhaling, even if it got quiet
+    liveRef.current = { frames: [], thresholdDb: keepDb, start: null, ctx, targetSec }
 
     // ── Guided inhale ──────────────────────────────────────────────
     for (let c = INHALE_SEC; c >= 1; c--) {
@@ -101,7 +138,7 @@ export function useBreath() {
       const now = ctx.currentTime
       const db = dbNow()
       const live = liveRef.current
-      const loud = db > thresholdDb
+      const loud = db > (live.start === null ? thresholdDb : keepDb)
       if (loud) {
         if (live.start === null) live.start = now
         lastLoud = now
@@ -119,28 +156,12 @@ export function useBreath() {
     if (stopRef.current) return
 
     // ── Score ──────────────────────────────────────────────────────
-    const frames = liveRef.current.frames
-    const loudFrames = frames.filter(f => f.db > thresholdDb)
-    const duration = loudFrames.length ? loudFrames[loudFrames.length - 1].t : 0
-    // steadiness: ignore the first/last 10% (onset and running out of air)
-    const body = loudFrames.filter(f => f.t > duration * 0.1 && f.t < duration * 0.9).map(f => f.db)
-    const m = mean(body)
-    const volumeSd = body.length > 3 ? Math.sqrt(mean(body.map(x => (x - m) ** 2))) : 0
-    const scores = {
-      duration: Math.round(Math.min(100, (duration / targetSec) * 100)),
-      steadiness: Math.round(Math.max(0, 100 - Math.max(0, volumeSd - 1.5) * 9)),
-    }
-    const total = duration < 1 ? 0 : Math.round(scores.duration * 0.6 + scores.steadiness * 0.4)
-    const result: BreathResult = {
-      duration: Math.round(duration * 10) / 10,
-      volumeSd: Math.round(volumeSd * 10) / 10,
-      scores,
-      total,
-    }
+    const result = scoreBreath(liveRef.current.frames, keepDb, targetSec)
+    const duration = result.duration
     if (duration >= 1) {
       appendLog({
         date: new Date().toISOString(), kind: 'breath', exercise: 'breath',
-        score: total, seconds: Math.round(duration + INHALE_SEC + 2),
+        score: result.total, seconds: Math.round(duration + INHALE_SEC + 2),
         detail: { duration: result.duration, targetSec },
       })
     }
