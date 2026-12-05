@@ -2881,3 +2881,17 @@ button { font-family: inherit; cursor: pointer; }
 .fc-rows > div { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.8rem; color: var(--muted); }
 .fc-rows b { color: var(--text); white-space: nowrap; }
 .fc-meter .lp-bar-track { flex: none; width: 100%; }
+
+/* ── Live vocal tract ── */
+.vtl-main { display: flex; gap: 0.5rem; align-items: stretch; }
+.vtl-svg { flex: 1; min-width: 0; max-height: 300px; background: #0b1022; border-radius: 0.7rem; border: 1px solid var(--border); }
+.vtl-side { width: 86px; flex: none; display: flex; flex-direction: column; gap: 0.5rem; align-items: center; }
+.vtl-big { display: flex; flex-direction: column; align-items: center; }
+.vtl-vowel { font-size: 2.4rem; font-weight: 900; color: var(--cyan); line-height: 1.1; }
+.vtl-note { font-size: 0.85rem; color: var(--muted); min-height: 1.2em; }
+.vtl-meter { display: flex; flex-direction: column; align-items: center; gap: 2px; flex: 1; }
+.vtl-meter-lbl { font-size: 0.72rem; color: var(--muted); }
+.vtl-meter-svg { width: 44px; height: 120px; }
+.vtl-meter-val { font-size: 0.72rem; font-weight: 700; text-align: center; }
+.vtl-row { display: flex; gap: 0.5rem; }
+.vtl-chart { flex: 1; min-width: 0; }
