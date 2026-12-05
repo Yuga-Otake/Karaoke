@@ -27,6 +27,27 @@ function usePianoSound() {
 
 // ─── Keyboard ────────────────────────────────────────────────────────────────
 
+const LAND_Q = '(orientation: landscape) and (max-height: 540px)'
+
+/** A phone turned sideways: the piano takes the whole screen with bigger keys. */
+export function useLandscape() {
+  const [land, setLand] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.(LAND_Q).matches)
+  useEffect(() => {
+    const mq = window.matchMedia?.(LAND_Q)
+    if (!mq) return
+    const on = () => setLand(mq.matches)
+    on()
+    mq.addEventListener?.('change', on)
+    window.addEventListener('resize', on)
+    return () => { mq.removeEventListener?.('change', on); window.removeEventListener('resize', on) }
+  }, [])
+  return land
+}
+
+export function RotateHint() {
+  return <div className="pp-rotate">📱↻ 画面を<b>横向き</b>にすると、鍵盤が大きくなります<small>（回らないときは iPhone の「画面縦向きのロック」をオフに）</small></div>
+}
+
 const PC_JP = ['ド', 'ド#', 'レ', 'レ#', 'ミ', 'ファ', 'ファ#', 'ソ', 'ソ#', 'ラ', 'ラ#', 'シ']
 const BLACK = new Set([1, 3, 6, 8, 10])
 const isBlack = (m: number) => BLACK.has(((m % 12) + 12) % 12)
@@ -85,7 +106,7 @@ export function Keyboard({ lo, hi, marks, onPress, labels = true, focus }: {
     <div className="pk-outer">
     {overflow && <button className="pk-nav left" onClick={() => scrollBy(-1)} aria-label="低い鍵盤へ">◀</button>}
     <div className="pk-wrap" ref={wrapRef}>
-      <div className="pk" style={{ minWidth: whites.length * MIN_WHITE_PX }}>
+      <div className="pk" style={{ minWidth: `calc(${whites.length} * var(--pk-min, ${MIN_WHITE_PX}px))` }}>
         {whites.map((m, i) => {
           const c = marks?.get(m)
           return (
@@ -163,10 +184,19 @@ function scorePhrase(expected: number[], taps: { midi: number; t: number }[]) {
   return { correct, total: Math.round(pitch * 0.8 + rhythm * 0.2 * (pitch / 100)), rhythm: Math.round(rhythm) }
 }
 
-export function EchoGame({ phrases, onDone, compact }: {
+export function EchoGame({ phrases, onDone, compact, singDefault = false }: {
   phrases: Phrase[]; onDone?: (avg: number) => void; compact?: boolean
+  singDefault?: boolean               // also sing each note while playing it (pitch judged by the mic)
 }) {
-  const { play } = usePianoSound()
+  const { play: playTone } = usePianoSound()
+  const land = useLandscape()
+  const [sing, setSing] = useState(singDefault)
+  const [pianoInSing, setPianoInSing] = useState(() => loadMonitor().earphones)
+  const { frames, live } = useSingAlong(sing)
+  const [voice, setVoice] = useState<(number | null)[]>([])        // voice score per phrase
+  const [voicePending, setVoicePending] = useState(false)
+  // through a speaker the mic would hear the piano as "perfect singing", so key sounds are muted then
+  const play = (m: number, dur = 0.9, when = 0) => { if (!sing || pianoInSing) playTone(m, dur, when) }
   const [idx, setIdx] = useState(0)
   const [phase, setPhase] = useState<'ready' | 'demo' | 'play' | 'result'>('ready')
   const [taps, setTaps] = useState<{ midi: number; t: number }[]>([])
@@ -184,7 +214,7 @@ export function EchoGame({ phrases, onDone, compact }: {
     setPhase('demo'); setTaps([])
     phrase.notes.forEach((m, i) => {
       const last = i === phrase.notes.length - 1
-      play(m, last ? BEAT * 1.8 : BEAT * 0.95, i * BEAT)
+      playTone(m, last ? BEAT * 1.8 : BEAT * 0.95, i * BEAT)
       timers.current.push(window.setTimeout(() => setLit(new Map([[m, '#22e6ff']])), i * BEAT * 1000))
     })
     timers.current.push(window.setTimeout(() => { setLit(new Map()); setPhase('play') }, phrase.notes.length * BEAT * 1000 + 250))
@@ -203,32 +233,54 @@ export function EchoGame({ phrases, onDone, compact }: {
       const s = scorePhrase(phrase.notes, next)
       setScores(prev => { const n = [...prev]; n[idx] = s.total; return n })
       setPhase('result')
+      if (sing) {
+        // keep listening to the last note for a moment, then judge the voice
+        const at = idx
+        setVoicePending(true)
+        timers.current.push(window.setTimeout(() => {
+          const r = scoreSinging(phrase.notes.map(midi => ({ midi })), next.map(t => t.t), frames.current)
+          const v = Math.round(r.reduce((a, x) => a + x.score, 0) / (r.length || 1))
+          setVoice(prev => { const n = [...prev]; n[at] = v; return n })
+          setVoicePending(false)
+        }, 1600))
+      }
     }
   }
 
+  const avgOf = (a: (number | null | undefined)[]) => {
+    const v = a.filter((x): x is number => typeof x === 'number')
+    return v.length ? Math.round(v.reduce((x, y) => x + y, 0) / v.length) : null
+  }
   const nextPhrase = () => {
     const n = idx + 1
     setIdx(n); setPhase('ready'); setTaps([])
     if (n >= phrases.length) {
-      const avg = Math.round(scores.reduce((a, b) => a + b, 0) / (scores.length || 1))
-      appendLog({ date: new Date().toISOString(), kind: 'piano', exercise: 'piano', score: avg, seconds: phrases.length * 12 })
-      onDone?.(avg)
+      const pAvg = avgOf(scores) ?? 0
+      const vAvg = avgOf(voice)
+      appendLog({ date: new Date().toISOString(), kind: 'piano', exercise: 'piano', score: pAvg, seconds: phrases.length * 12 })
+      if (vAvg !== null) appendLog({ date: new Date().toISOString(), kind: 'song', exercise: 'song', score: vAvg, seconds: phrases.length * 12 })
+      onDone?.(vAvg === null ? pAvg : Math.round((pAvg + vAvg) / 2))
     }
   }
+  const resetPhrase = () => { setPhase('ready'); setTaps([]); setVoice(prev => { const n = [...prev]; n[idx] = null; return n }) }
 
   if (done) {
-    const avg = Math.round(scores.reduce((a, b) => a + b, 0) / (scores.length || 1))
+    const pAvg = avgOf(scores) ?? 0
+    const vAvg = avgOf(voice)
+    const avg = vAvg === null ? pAvg : Math.round((pAvg + vAvg) / 2)
     return (
       <div className="pp-done">
         <span className="vt-score-big" style={{ color: scoreColor(avg) }}>{avg}</span><span className="vt-score-unit">点</span>
-        <div className="vt-legend">{phrases.map((p, i) => `${p.name} ${scores[i] ?? '-'}点`).join(' ／ ')}</div>
+        {vAvg !== null && <span className="vt-legend">🎹 ピアノ {pAvg}点 ・ 🎤 歌 {vAvg}点</span>}
+        <div className="vt-legend">{phrases.map((p, i) => `${p.name} ${scores[i] ?? '-'}点${voice[i] != null ? `／歌${voice[i]}点` : ''}`).join(' ／ ')}</div>
       </div>
     )
   }
 
   const s = phase === 'result' ? scorePhrase(phrase.notes, taps) : null
+  const v = voice[idx]
   return (
-    <div className="pp">
+    <div className={`pp ${land ? 'pp-land' : ''}`}>
       <div className="pp-head">
         <span className="pp-q">第{idx + 1}問 / {phrases.length}</span>
         <span className="pp-name">{phase === 'result' || !compact ? phrase.name : '？？？'}</span>
@@ -240,17 +292,38 @@ export function EchoGame({ phrases, onDone, compact }: {
         {phase === 'ready' && '「▶ お手本」を押すと、鍵盤が光りながらフレーズが鳴ります。'}
         {phase === 'demo' && '👂 聴いて、光る鍵盤を覚えて…'}
         {phase === 'play' && `🎹 同じように弾いてください（${taps.length}/${phrase.notes.length}）`}
-        {s && <>結果：<b style={{ color: scoreColor(s.total) }}>{s.total}点</b>（正しい音 {s.correct}/{phrase.notes.length}{s.correct === phrase.notes.length ? `・リズム ${s.rhythm}` : ''}）</>}
+        {phase === 'play' && sing && ' 押した音を歌って伸ばそう'}
+        {s && <>結果：<b style={{ color: scoreColor(s.total) }}>🎹 {s.total}点</b>（正しい音 {s.correct}/{phrase.notes.length}{s.correct === phrase.notes.length ? `・リズム ${s.rhythm}` : ''}）
+          {sing && (voicePending ? ' 🎤 歌を集計中…' : v != null ? <> ・ <b style={{ color: scoreColor(v) }}>🎤 歌 {v}点</b></> : null)}</>}
       </div>
+      {sing && (
+        <div className="ps-box">
+          {live.error && <div className="kp-error">⚠ {live.error}</div>}
+          {!live.error && !live.on && <div className="pp-msg">🎤 マイクを準備中…（静かに）</div>}
+          {live.on && <PitchMeter target={phrase.notes[Math.max(0, Math.min(taps.length, phrase.notes.length) - 1)]} sung={phase === 'demo' ? null : live.midi} />}
+          {!land && (
+            <div className="vt-routine-opts">
+              <span>ピアノの音</span>
+              <button className={`vt-chip ${pianoInSing ? 'selected' : ''}`} onClick={() => setPianoInSing(true)}>鳴らす（イヤホン）</button>
+              <button className={`vt-chip ${!pianoInSing ? 'selected' : ''}`} onClick={() => setPianoInSing(false)}>消す（スピーカー）</button>
+            </div>
+          )}
+        </div>
+      )}
       <Keyboard lo={60} hi={72} marks={lit} onPress={press} />
       <div className="vt-routine-nav">
         {(phase === 'ready' || phase === 'play') && <button className="kp-start-btn" onClick={demo}>▶ お手本{phase === 'play' ? 'をもう一度' : ''}</button>}
         {phase === 'result' && <>
           <button className="kp-start-btn" onClick={nextPhrase}>{idx + 1 < phrases.length ? '次の問題 ▶' : '結果を見る ▶'}</button>
-          <button className="kp-stop-btn vt-ghost" onClick={() => { setPhase('ready'); setTaps([]) }}>↺ やり直す</button>
+          <button className="kp-stop-btn vt-ghost" onClick={resetPhrase}>↺ やり直す</button>
         </>}
         {phase === 'play' && taps.length > 0 && <button className="kp-stop-btn vt-ghost" onClick={() => setTaps([])}>最初から弾き直す</button>}
+        {phase === 'ready' && taps.length === 0 && (
+          <button className={`vt-chip ${sing ? 'selected' : ''}`} onClick={() => setSing(x => !x)}>🎤 歌いながら{sing ? '（オン）' : '（オフ）'}</button>
+        )}
       </div>
+      {!land && sing && <div className="vt-legend">お手本を聴いたら、鍵盤を押しながらその音を「ラー」で歌います。次の鍵盤を押すまで声を伸ばすと、音程も採点されます。スピーカーのときはピアノの音を「消す」に（マイクがピアノを声と間違えるため）。</div>}
+      {!land && <RotateHint />}
     </div>
   )
 }
@@ -361,6 +434,7 @@ function SongPlay() {
   const hi = Math.max(72, maxM + (isBlack(maxM + 1) ? 2 : 1))
   const hiWhite = isBlack(hi) ? hi + 1 : hi
   const { play: playTone } = usePianoSound()
+  const land = useLandscape()
   const [sing, setSing] = useState(false)
   const [pianoInSing, setPianoInSing] = useState(() => loadMonitor().earphones)
   const { frames, live } = useSingAlong(sing)
@@ -424,7 +498,7 @@ function SongPlay() {
   }
 
   return (
-    <div className="pp">
+    <div className={`pp ${land ? 'pp-land' : ''}`}>
       <div className="kp-settings">
         <label className="kp-setting"><span>曲</span>
           <select value={songId} onChange={e => setSongId(e.target.value)}>
@@ -439,12 +513,12 @@ function SongPlay() {
           {live.error && <div className="kp-error">⚠ {live.error}</div>}
           {!live.error && !live.on && <div className="pp-msg">🎤 マイクを準備中…（静かに）</div>}
           {live.on && !finished && notes.length > 0 && <PitchMeter target={notes[Math.max(0, pos - 1)].midi} sung={live.midi} />}
-          <div className="vt-routine-opts">
+          {!land && <div className="vt-routine-opts">
             <span>ピアノの音</span>
             <button className={`vt-chip ${pianoInSing ? 'selected' : ''}`} onClick={() => setPianoInSing(true)}>鳴らす（イヤホン）</button>
             <button className={`vt-chip ${!pianoInSing ? 'selected' : ''}`} onClick={() => setPianoInSing(false)}>消す（スピーカー）</button>
-          </div>
-          <div className="vt-legend">鍵盤を押したら、その音を歌って伸ばしましょう。次の鍵盤を押すまでの声で音程を見ます。スピーカーでピアノを鳴らすと、マイクがピアノの音を声と間違えるので「消す」にしてください。</div>
+          </div>}
+          {!land && <div className="vt-legend">鍵盤を押したら、その音を歌って伸ばしましょう。次の鍵盤を押すまでの声で音程を見ます。スピーカーでピアノを鳴らすと、マイクがピアノの音を声と間違えるので「消す」にしてください。</div>}
         </div>
       )}
       <div className="pp-msg">
@@ -453,7 +527,8 @@ function SongPlay() {
           : <>光っている鍵盤を押すと進みます。間違えても待ってくれます。（{pos}/{notes.length}）</>}
       </div>
       {sing && finished && !sung && <div className="pp-msg">🎤 歌の音程を集計中…</div>}
-      {sung && <SingResult notes={notes} sung={sung} />}
+      {sung && !land && <SingResult notes={notes} sung={sung} />}
+      {sung && land && <div className="pp-msg">🎤 歌の音程 <b style={{ color: scoreColor(Math.round(sung.reduce((a, x) => a + x.score, 0) / (sung.length || 1))) }}>{Math.round(sung.reduce((a, x) => a + x.score, 0) / (sung.length || 1))}点</b>（縦向きに戻すと詳しい結果）</div>}
       <div className="pp-next">
         {upcoming.map((n, i) => (
           <span key={i} className={i === 0 ? 'now' : ''}>{n.lyric ?? PC_JP[n.midi % 12]}</span>
@@ -463,6 +538,7 @@ function SongPlay() {
       <div className="vt-routine-nav">
         <button className="kp-stop-btn vt-ghost" onClick={restart}>↺ 最初から</button>
       </div>
+      {!land && <RotateHint />}
     </div>
   )
 }
@@ -500,12 +576,14 @@ function SingResult({ notes, sung }: { notes: { midi: number; lyric?: string }[]
 
 function FreePlay() {
   const { play } = usePianoSound()
+  const land = useLandscape()
   const [last, setLast] = useState<number[]>([])
   return (
-    <div className="pp">
+    <div className={`pp ${land ? 'pp-land' : ''}`}>
       <div className="pp-msg">自由に弾いてみましょう。弾いた音：<b>{last.map(m => PC_JP[m % 12]).join(' ') || '—'}</b></div>
       <Keyboard lo={48} hi={76} onPress={m => { play(m, 1.2); setLast(prev => [...prev, m].slice(-12)) }} />
-      <div className="vt-legend">✱ 画面に入りきらないときは ◀ ▶ で鍵盤を動かせます。</div>
+      {!land && <div className="vt-legend">✱ 画面に入りきらないときは ◀ ▶ で鍵盤を動かせます。</div>}
+      {!land && <RotateHint />}
     </div>
   )
 }

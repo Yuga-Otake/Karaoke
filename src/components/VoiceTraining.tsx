@@ -17,6 +17,7 @@ import { gradeOf } from '../utils/scoring'
 import { scoreColor, useAnimatedCanvas, drawMeter } from './vtShared'
 import { SongPractice } from './SongPractice'
 import { QualityPanel } from './QualityPanel'
+import { FaceCoach } from './FaceCoach'
 import { PianoPractice, EchoGame, dailyPhrases } from './PianoPractice'
 
 type Sub = 'routine' | 'menu' | 'warmup' | 'longtone' | 'breath' | 'song' | 'piano'
@@ -359,9 +360,10 @@ function useOnDone(done: boolean, score: number, onDone?: (score: number) => voi
   }, [done, score, onDone])
 }
 
-function WarmupPanel({ range, setRange, initialPattern, preset, onDone }: {
+function WarmupPanel({ range, setRange, initialPattern, preset, onDone, hum }: {
   range: VoiceRange; setRange: (r: VoiceRange) => void; initialPattern: string
   preset?: WarmupPreset; onDone?: (score: number) => void
+  hum?: boolean          // humming / lip trill: a closed mouth is correct
 }) {
   const { state, liveRef, start, stop } = useWarmup()
   const [patternId, setPatternId] = useState(initialPattern)
@@ -436,6 +438,8 @@ function WarmupPanel({ range, setRange, initialPattern, preset, onDone }: {
           <span className="vt-status-count">{state.repIdx + 1} / {state.totalReps}</span>
         </div>
       )}
+      <FaceCoach active={running} mouth={!(hum ?? /ハミング|リップ/.test(pattern.hint))}
+        getVoice={() => { const f = liveRef.current.frames; return f.length ? f[f.length - 1].midi : null }} />
       <WarmupCanvas liveRef={liveRef} active={running} />
       <div className="vt-legend">
         <span style={{ color: '#c084fc' }}>■</span> お手本 &nbsp;
@@ -582,6 +586,8 @@ function LongTonePanel({ range, setRange, preset, onDone }: {
           <span className="vt-status-key">{midiName(midi)}</span>
         </div>
       )}
+      <FaceCoach active={running}
+        getVoice={() => { const f = liveRef.current.frames; return f.length ? f[f.length - 1].midi : null }} />
       <LongToneCanvas liveRef={liveRef} active={running} />
       <div className="vt-legend">
         <span style={{ color: '#4ade80' }}>━</span> 音程のずれ（緑の帯 = ±10¢ / ±25¢） &nbsp;
@@ -891,14 +897,14 @@ function DailyRoutine({ range, onExit }: { range: VoiceRange; onExit: () => void
     if (stage.kind === 'breath') {
       panel = <BreathPanel key={runKey} preset={{ targetSec: targets.breath }} onDone={handleDone} />
     } else if (stage.kind === 'piano') {
-      panel = <EchoGame key={runKey} phrases={dailyPhrases()} onDone={handleDone} compact />
+      panel = <EchoGame key={runKey} phrases={dailyPhrases()} onDone={handleDone} compact singDefault />
     } else if (stage.kind === 'longtone') {
       panel = <LongTonePanel key={runKey} range={range} setRange={() => {}} onDone={handleDone}
         preset={{ midi: longToneMidi(stage, range), targetSec: stage.pitchOffset ? targets.longtoneHigh : targets.longtone }} />
     } else {
       const plan = planWarmup(stage, range, mode)
       panel = <WarmupPanel key={runKey} range={range} setRange={() => {}} initialPattern={plan.pattern.id}
-        preset={{ ...plan, mode }} onDone={handleDone} />
+        preset={{ ...plan, mode }} onDone={handleDone} hum={/ハミング|リップ|ンー/.test(stage.title + stage.how)} />
     }
   }
 
