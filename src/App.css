@@ -2895,3 +2895,36 @@ button { font-family: inherit; cursor: pointer; }
 .vtl-meter-val { font-size: 0.72rem; font-weight: 700; text-align: center; }
 .vtl-row { display: flex; gap: 0.5rem; }
 .vtl-chart { flex: 1; min-width: 0; }
+
+/* ── Tract challenges ── */
+.tm-card { display: flex; flex-direction: column; gap: 0.45rem; padding: 0.7rem; border-radius: 0.8rem; border: 2px solid rgba(0,229,255,.35); background: rgba(0,229,255,.05); transition: border-color .2s, background .2s; }
+.tm-card.ok { border-color: #4ade80; background: rgba(74,222,128,.08); }
+.tm-card.cleared { border-color: #facc15; background: rgba(250,204,21,.08); }
+.tm-head { display: flex; align-items: center; gap: 0.5rem; }
+.tm-title { font-weight: 900; }
+.tm-steps { display: flex; gap: 4px; flex: 1; justify-content: flex-end; }
+.tm-steps span { font-size: 0.8rem; width: 1.6rem; height: 1.6rem; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: #1e293b; color: var(--dim); }
+.tm-steps span.now { background: var(--cyan); color: #0b1022; font-weight: 900; }
+.tm-steps span.done { background: #4ade80; color: #0b1022; }
+.tm-close { margin-left: auto; background: none; border: none; color: var(--muted); font-size: 1rem; padding: 0.2rem 0.4rem; }
+.tm-steps + .tm-close { margin-left: 0.2rem; }
+.tm-how { font-size: 0.78rem; color: var(--muted); }
+.tm-target { display: flex; align-items: baseline; gap: 0.5rem; }
+.tm-target-lbl { font-size: 0.72rem; color: var(--muted); }
+.tm-target b { font-size: 1.6rem; font-weight: 900; color: #facc15; }
+.tm-rise { margin-left: auto; font-weight: 700; color: var(--cyan); }
+.tm-bar { flex: none; height: 0.7rem; }
+.tm-hint { font-size: 0.85rem; min-height: 2.6em; color: var(--text); }
+.tm-hint.ok { color: #4ade80; font-weight: 700; }
+.tm-clear { display: flex; flex-direction: column; gap: 0.4rem; align-items: center; text-align: center; }
+.tm-clear-big { font-size: 1.8rem; font-weight: 900; color: #facc15; animation: tm-pop .5s ease-out; }
+@keyframes tm-pop { 0% { transform: scale(.4); opacity: 0 } 70% { transform: scale(1.15) } 100% { transform: scale(1); opacity: 1 } }
+.tm-list { display: flex; flex-direction: column; gap: 0.4rem; }
+.tm-list small { font-size: 0.72rem; color: var(--muted); font-weight: 400; margin-left: 0.4rem; }
+.tm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 0.4rem; }
+.tm-chip { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 0.5rem 0.3rem; border-radius: 0.6rem; border: 1px solid var(--border); background: rgba(255,255,255,.03); color: var(--text); }
+.tm-chip.active { border-color: var(--cyan); background: rgba(0,229,255,.1); }
+.tm-chip.done { border-color: rgba(74,222,128,.5); }
+.tm-chip-icon { font-size: 1.3rem; }
+.tm-chip-title { font-size: 0.75rem; font-weight: 700; }
+.tm-chip-done { font-size: 0.62rem; color: #4ade80; }
