@@ -18,9 +18,10 @@ import { scoreColor, useAnimatedCanvas, drawMeter } from './vtShared'
 import { SongPractice } from './SongPractice'
 import { QualityPanel } from './QualityPanel'
 import { FaceCoach } from './FaceCoach'
+import { VocalTractLive } from './VocalTractLive'
 import { PianoPractice, EchoGame, dailyPhrases } from './PianoPractice'
 
-type Sub = 'routine' | 'menu' | 'warmup' | 'longtone' | 'breath' | 'song' | 'piano'
+type Sub = 'routine' | 'menu' | 'warmup' | 'longtone' | 'breath' | 'song' | 'piano' | 'tract'
 
 function VersionButton() {
   const [msg, setMsg] = useState<string | null>(null)
@@ -1100,7 +1101,7 @@ export function VoiceTraining() {
   return (
     <div className="voice-training">
       <div className="vt-subnav">
-        {([['routine', '⭐ 今日の10分'], ['menu', '📋 記録'], ['breath', '🌬 ブレス'], ['longtone', '〰 ロングトーン'], ['warmup', '🎼 スケール'], ['song', '🎶 曲で練習'], ['piano', '🎹 ピアノ']] as const).map(([id, label]) => (
+        {([['routine', '⭐ 今日の10分'], ['menu', '📋 記録'], ['breath', '🌬 ブレス'], ['longtone', '〰 ロングトーン'], ['warmup', '🎼 スケール'], ['song', '🎶 曲で練習'], ['piano', '🎹 ピアノ'], ['tract', '👄 のどの形']] as const).map(([id, label]) => (
           <button key={id} className={`vt-subtab ${sub === id ? 'active' : ''}`} onClick={() => setSub(id)}>{label}</button>
         ))}
       </div>
@@ -1113,6 +1114,7 @@ export function VoiceTraining() {
       {sub === 'breath' && <BreathPanel />}
       {sub === 'song' && <SongPractice range={range} />}
       {sub === 'piano' && <PianoPractice />}
+      {sub === 'tract' && <VocalTractLive />}
       <div className="vt-footnote">✱ 声がかすれる・喉が痛いときは無理をせず休みましょう。イヤホンを使うと検出精度が上がります。<VersionButton /></div>
     </div>
   )

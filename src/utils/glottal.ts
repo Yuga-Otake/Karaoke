@@ -25,7 +25,7 @@ const TARGET_FS = 16000
 
 // ─── DSP helpers ─────────────────────────────────────────────────────────────
 
-function decimate(x: Float32Array, factor: number): Float64Array {
+export function decimate(x: Float32Array, factor: number): Float64Array {
   if (factor <= 1) return Float64Array.from(x)
   // windowed-sinc low-pass at 0.45 × the new Nyquist band
   const taps = 63, mid = (taps - 1) / 2, fc = 0.45 / factor
@@ -130,7 +130,7 @@ function integrate(x: Float64Array, leak = 0.99): Float64Array {
 }
 
 /** Roots of z^p + a1 z^(p-1) + … + ap (Durand–Kerner). Returns [re, im] pairs. */
-function polyRoots(a: Float64Array): [number, number][] {
+export function polyRoots(a: Float64Array): [number, number][] {
   const p = a.length - 1
   let re = new Float64Array(p), im = new Float64Array(p)
   for (let i = 0; i < p; i++) { const ang = (2 * Math.PI * i) / p + 0.4; re[i] = 0.9 * Math.cos(ang); im[i] = 0.9 * Math.sin(ang) }
