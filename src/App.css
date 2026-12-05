@@ -2859,3 +2859,25 @@ button { font-family: inherit; cursor: pointer; }
 .pp-land .vt-routine-nav button, .pp-land .kp-settings button { padding: 0.3rem 0.8rem; font-size: 0.8rem; min-height: 0; }
 .pp-land .kp-settings { gap: 0.4rem; flex-wrap: nowrap; }
 .pp-land .pp-head { font-size: 0.85rem; }
+
+/* ── Face coach (camera) ── */
+.fc { display: flex; flex-direction: column; gap: 0.5rem; align-items: flex-start; }
+.fc-live { display: flex; gap: 0.6rem; width: 100%; align-items: flex-start; }
+.fc-video { position: relative; width: 44%; max-width: 220px; flex: none; aspect-ratio: 4 / 3; border-radius: 0.6rem; overflow: hidden; background: #000; border: 1px solid var(--border); }
+.fc-video video, .fc-video canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+.fc-cover { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; background: rgba(8,11,20,.75); font-size: 0.8rem; font-weight: 700; padding: 0.4rem; }
+.fc-cover.small { background: rgba(8,11,20,.5); }
+.fc-cover small { font-size: 0.62rem; color: var(--muted); font-weight: 400; margin-top: 2px; }
+.fc-hud { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.45rem; }
+.fc-meter { display: flex; flex-direction: column; gap: 2px; font-size: 0.72rem; color: var(--muted); }
+.fc-meter b { font-size: 0.95rem; }
+.fc-note { font-size: 0.68rem; color: var(--dim); line-height: 1.4; }
+.fc-report { width: 100%; display: flex; flex-direction: column; gap: 0.5rem; padding: 0.7rem; border-radius: 0.7rem; background: rgba(0,229,255,.04); border: 1px solid rgba(0,229,255,.25); }
+.fc-shots { display: flex; gap: 0.5rem; }
+.fc-shots figure { flex: 1; margin: 0; }
+.fc-shots img { width: 100%; border-radius: 0.5rem; display: block; }
+.fc-shots figcaption { font-size: 0.72rem; text-align: center; color: var(--muted); margin-top: 2px; }
+.fc-rows { display: flex; flex-direction: column; gap: 0.3rem; }
+.fc-rows > div { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.8rem; color: var(--muted); }
+.fc-rows b { color: var(--text); white-space: nowrap; }
+.fc-meter .lp-bar-track { flex: none; width: 100%; }
