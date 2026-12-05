@@ -3,6 +3,8 @@ import { MISSIONS, MissionRunner, MissionState, TractLive, loadCleared, saveClea
 import { openMic } from '../utils/audioUtils'
 import { PitchTracker } from '../utils/pitchTracker'
 import { midiName } from '../utils/vocalExercises'
+import { TimbreLab, LabLive } from './TimbreLab'
+import { measureTimbre, TimbreSmoother } from '../utils/timbre'
 import { analyzeTract, articulation, TractTracker, VOWEL_REF } from '../utils/vocalTract'
 
 // Real-time "inside the throat" view: from the voice's resonances (formants) estimate the tongue,
@@ -10,7 +12,7 @@ import { analyzeTract, articulation, TractTracker, VOWEL_REF } from '../utils/vo
 
 const TICK_MS = 50
 
-type Live = TractLive
+type Live = LabLive
 
 
 
@@ -33,7 +35,9 @@ export function VocalTractLive() {
       const sr = mic.ctx.sampleRate
       const tracker = new PitchTracker(sr)
       const tract = new TractTracker()
+      const smooth = new TimbreSmoother()
       const buf = new Float32Array(2048)
+      const spec = new Float32Array(mic.analyser.frequencyBinCount)
       const t0 = performance.now()
       while (!stop && performance.now() - t0 < 400) { mic.analyser.getFloatTimeDomainData(buf); tracker.calibrate(buf); await new Promise(r => setTimeout(r, 25)) }
       while (!stop) {
@@ -43,9 +47,11 @@ export function VocalTractLive() {
         const f0 = voiced ? 440 * Math.pow(2, (fr.midi! - 69) / 12) : 0
         const frame = voiced ? analyzeTract(buf, sr, f0) : null
         const st = tract.push(frame, voiced, f0)
+        let timbre = null
+        if (voiced) { mic.analyser.getFloatFrequencyData(spec); timbre = smooth.push(measureTimbre(spec, sr, mic.analyser.fftSize, f0, fr.ap)) } else smooth.push(null)
         if (st) {
           const ar = articulation(st.f[0], st.f[1], st.f[2])
-          setLive({ voiced: true, midi: fr.midi, f1: st.f[0], f2: st.f[1], f3: st.f[2], ...ar, larynx: st.larynx, vowel: st.vowel })
+          setLive({ voiced: true, midi: fr.midi, f1: st.f[0], f2: st.f[1], f3: st.f[2], ...ar, larynx: st.larynx, vowel: st.vowel, timbre })
           setHist(h => [...h.slice(-160), { midi: fr.midi, lar: st.larynx }])
         } else {
           setLive(l => l && { ...l, voiced: false, midi: null })
@@ -160,6 +166,7 @@ export function VocalTractLive() {
           <LarynxMeter value={live?.voiced ? lar : null} />
         </div>
       </div>
+      <TimbreLab live={live} running={running} onStart={start} />
       {!mission && live?.voiced && <ul className="vt-tips">{tips.map((t, i) => <li key={i}>💡 {t}</li>)}{!tips.length && <li>✓ いい状態です</li>}</ul>}
 
       <div className="vtl-row">
