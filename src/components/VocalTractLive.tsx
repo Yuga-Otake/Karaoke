@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
+import { MISSIONS, MissionRunner, MissionState, TractLive, loadCleared, saveCleared } from '../utils/tractMissions'
 import { openMic } from '../utils/audioUtils'
 import { PitchTracker } from '../utils/pitchTracker'
 import { midiName } from '../utils/vocalExercises'
+import { TimbreLab, LabLive } from './TimbreLab'
+import { measureTimbre, TimbreSmoother } from '../utils/timbre'
 import { analyzeTract, articulation, TractTracker, VOWEL_REF } from '../utils/vocalTract'
 
 // Real-time "inside the throat" view: from the voice's resonances (formants) estimate the tongue,
@@ -9,14 +12,7 @@ import { analyzeTract, articulation, TractTracker, VOWEL_REF } from '../utils/vo
 
 const TICK_MS = 50
 
-interface Live {
-  voiced: boolean
-  midi: number | null
-  f1: number; f2: number; f3: number | undefined      // normalised to a 17 cm tract
-  open: number; front: number; round: number
-  larynx: number | null       // % change of tract length vs the phrase start (− = shorter = larynx up / lips spread)
-  vowel: string | null
-}
+type Live = LabLive
 
 
 
@@ -39,7 +35,9 @@ export function VocalTractLive() {
       const sr = mic.ctx.sampleRate
       const tracker = new PitchTracker(sr)
       const tract = new TractTracker()
+      const smooth = new TimbreSmoother()
       const buf = new Float32Array(2048)
+      const spec = new Float32Array(mic.analyser.frequencyBinCount)
       const t0 = performance.now()
       while (!stop && performance.now() - t0 < 400) { mic.analyser.getFloatTimeDomainData(buf); tracker.calibrate(buf); await new Promise(r => setTimeout(r, 25)) }
       while (!stop) {
@@ -49,9 +47,11 @@ export function VocalTractLive() {
         const f0 = voiced ? 440 * Math.pow(2, (fr.midi! - 69) / 12) : 0
         const frame = voiced ? analyzeTract(buf, sr, f0) : null
         const st = tract.push(frame, voiced, f0)
+        let timbre = null
+        if (voiced) { mic.analyser.getFloatFrequencyData(spec); timbre = smooth.push(measureTimbre(spec, sr, mic.analyser.fftSize, f0, fr.ap)) } else smooth.push(null)
         if (st) {
           const ar = articulation(st.f[0], st.f[1], st.f[2])
-          setLive({ voiced: true, midi: fr.midi, f1: st.f[0], f2: st.f[1], f3: st.f[2], ...ar, larynx: st.larynx, vowel: st.vowel })
+          setLive({ voiced: true, midi: fr.midi, f1: st.f[0], f2: st.f[1], f3: st.f[2], ...ar, larynx: st.larynx, vowel: st.vowel, timbre })
           setHist(h => [...h.slice(-160), { midi: fr.midi, lar: st.larynx }])
         } else {
           setLive(l => l && { ...l, voiced: false, midi: null })
@@ -64,6 +64,38 @@ export function VocalTractLive() {
   }, [running])
 
   const start = () => { setError(null); setLive(null); setHist([]); setRunning(true) }
+
+  // ── challenges ──
+  const [missionId, setMissionId] = useState<string | null>(null)
+  const [ms, setMs] = useState<MissionState | null>(null)
+  const [cleared, setCleared] = useState(loadCleared)
+  const runner = useRef<MissionRunner | null>(null)
+  const lastT = useRef(0)
+  const wasCleared = useRef(false)
+  const mission = MISSIONS.find(m => m.id === missionId) ?? null
+  const pick = (id: string | null) => {
+    setMissionId(id); setMs(null)
+    runner.current = id ? new MissionRunner(MISSIONS.find(m => m.id === id)!) : null
+    lastT.current = 0; wasCleared.current = false
+    if (id && !running) start()
+  }
+  useEffect(() => {
+    const r = runner.current
+    if (!r || !running) return
+    const now = performance.now()
+    const dt = lastT.current ? Math.min(0.25, (now - lastT.current) / 1000) : 0
+    lastT.current = now
+    const st = r.update(live, dt)
+    if (st.cleared && !wasCleared.current && missionId) { saveCleared(missionId); setCleared(loadCleared()) }
+    wasCleared.current = st.cleared
+    setMs(st)
+  }, [live, hist])   // eslint-disable-line react-hooks/exhaustive-deps
+  const nextMission = () => {
+    const i = MISSIONS.findIndex(m => m.id === missionId)
+    const n = MISSIONS.slice(i + 1).find(m => !cleared[m.id]) ?? MISSIONS[(i + 1) % MISSIONS.length]
+    pick(n.id)
+  }
+  const target = mission && ms ? (mission.steps[ms.step].target.match(/^「(.)」$/)?.[1] ?? null) : null
 
   const lar = live?.larynx ?? null
   const larUp = lar !== null && lar <= -5
@@ -89,6 +121,41 @@ export function VocalTractLive() {
       </div>
       {error && <div className="kp-error">⚠ {error}</div>}
 
+      {mission && (
+        <div className={`tm-card ${ms?.cleared ? 'cleared' : ms?.passing ? 'ok' : ''}`}>
+          <div className="tm-head">
+            <span className="tm-title">{mission.icon} {mission.title}</span>
+            {mission.steps.length > 1 && (
+              <span className="tm-steps">{mission.steps.map((st, i) => (
+                <span key={i} className={i < (ms?.step ?? 0) || ms?.cleared ? 'done' : i === (ms?.step ?? 0) ? 'now' : ''}>{st.target.replace(/[「」]/g, '')}</span>
+              ))}</span>
+            )}
+            <button className="tm-close" onClick={() => pick(null)} aria-label="チャレンジをやめる">✕</button>
+          </div>
+          {ms?.cleared ? (
+            <div className="tm-clear">
+              <div className="tm-clear-big">🎉 クリア！</div>
+              <div className="vt-legend">{mission.why}</div>
+              <div className="vt-routine-nav">
+                <button className="kp-start-btn" onClick={nextMission}>次のチャレンジ ▶</button>
+                <button className="kp-stop-btn vt-ghost" onClick={() => pick(mission.id)}>↺ もう一度</button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="tm-how">{mission.how}</div>
+              <div className="tm-target">
+                <span className="tm-target-lbl">目標</span>
+                <b>{mission.steps[ms?.step ?? 0].target}</b>
+                {mission.id.startsWith('siren') && ms && <span className="tm-rise">{ms.failed ? '✗ やり直し' : `${Math.max(0, Math.round(ms.rise))}音上`}</span>}
+              </div>
+              <div className="lp-bar-track tm-bar"><div className="lp-bar-fill" style={{ width: `${(ms?.progress ?? 0) * 100}%`, background: ms?.passing ? '#4ade80' : '#22e6ff' }} /></div>
+              <div className={`tm-hint ${ms?.passing ? 'ok' : ''}`}>{!running ? '▶ スタートを押してください' : ms?.hint ?? '声を出してください'}</div>
+            </>
+          )}
+        </div>
+      )}
+
       <div className="vtl-main">
         <TractSvg live={live} />
         <div className="vtl-side">
@@ -99,14 +166,28 @@ export function VocalTractLive() {
           <LarynxMeter value={live?.voiced ? lar : null} />
         </div>
       </div>
-      {live?.voiced && <ul className="vt-tips">{tips.map((t, i) => <li key={i}>💡 {t}</li>)}{!tips.length && <li>✓ いい状態です</li>}</ul>}
+      <TimbreLab live={live} running={running} onStart={start} />
+      {!mission && live?.voiced && <ul className="vt-tips">{tips.map((t, i) => <li key={i}>💡 {t}</li>)}{!tips.length && <li>✓ いい状態です</li>}</ul>}
 
       <div className="vtl-row">
-        <VowelChart live={live} />
+        <VowelChart live={live} target={target} />
         <History hist={hist} />
       </div>
 
-      <details className="vd-more" open>
+      <div className="tm-list">
+        <div className="vt-sub-title">🎯 チャレンジ <small>クリア {MISSIONS.filter(m => cleared[m.id]).length} / {MISSIONS.length}</small></div>
+        <div className="tm-grid">
+          {MISSIONS.map(m => (
+            <button key={m.id} className={`tm-chip ${m.id === missionId ? 'active' : ''} ${cleared[m.id] ? 'done' : ''}`} onClick={() => pick(m.id)}>
+              <span className="tm-chip-icon">{m.icon}</span>
+              <span className="tm-chip-title">{m.title}</span>
+              {cleared[m.id] && <span className="tm-chip-done">✓ クリア</span>}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <details className="vd-more">
         <summary>おすすめの使い方</summary>
         <div className="vd-check">① <b>ア・イ・ウ・エ・オ</b>をゆっくり順番に。舌が前後、あごが上下に動くのを見ましょう。</div>
         <div className="vd-check">② <b>サイレン</b>：「ウー」で低い音から高い音へゆっくり上げる。右の喉仏メーターと下のグラフの線が、高い音でも上がらなければ合格です。</div>
@@ -204,13 +285,18 @@ function LarynxMeter({ value }: { value: number | null }) {
   )
 }
 
-function VowelChart({ live }: { live: Live | null }) {
+function VowelChart({ live, target }: { live: Live | null; target?: string | null }) {
   const X = (f2: number) => 12 + ((Math.log(Math.min(2600, Math.max(700, f2))) - Math.log(700)) / (Math.log(2600) - Math.log(700))) * 176
   const Y = (f1: number) => 10 + ((Math.min(900, Math.max(250, f1)) - 250) / 650) * 96
   return (
     <svg viewBox="0 0 200 124" className="vtl-chart" aria-hidden="true">
       <rect x="4" y="4" width="192" height="108" rx="8" fill="#111827" stroke="#1e293b" />
-      {VOWEL_REF.map(([n, f1, f2]) => <text key={n} x={X(f2)} y={Y(f1) + 4} textAnchor="middle" fontSize="12" fill="#64748b">{n}</text>)}
+      {VOWEL_REF.map(([n, f1, f2]) => (
+        <g key={n}>
+          {n === target && <circle cx={X(f2)} cy={Y(f1)} r="13" fill="rgba(250,204,21,.18)" stroke="#facc15" strokeDasharray="3 2" />}
+          <text x={X(f2)} y={Y(f1) + 4} textAnchor="middle" fontSize="12" fill={n === target ? '#facc15' : '#64748b'} fontWeight={n === target ? 700 : 400}>{n}</text>
+        </g>
+      ))}
       {live?.voiced && <circle cx={X(live.f2)} cy={Y(live.f1)} r="6" fill="#22e6ff" stroke="#fff" strokeWidth="1.5" style={{ transition: 'cx .1s, cy .1s' }} />}
       <text x="100" y="121" textAnchor="middle" fontSize="7" fill="#64748b">← 舌が奥　　舌が前 →</text>
       <text x="192" y="14" textAnchor="end" fontSize="7" fill="#64748b">口が狭い ↑</text>
