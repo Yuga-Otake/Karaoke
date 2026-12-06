@@ -972,6 +972,7 @@ const COURSES: { id: string; label: string; time: string; items: string[] }[] = 
 const EXERCISE_NAME: Record<string, string> = {
   daily10: '今日の10分',
   piano: 'ピアノ',
+  tract: 'のどトレ',
   song: '曲練習',
   breath: 'ロングブレス',
   longtone: 'ロングトーン',

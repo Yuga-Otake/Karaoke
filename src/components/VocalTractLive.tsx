@@ -4,6 +4,7 @@ import { openMic } from '../utils/audioUtils'
 import { PitchTracker } from '../utils/pitchTracker'
 import { midiName } from '../utils/vocalExercises'
 import { TimbreLab, LabLive } from './TimbreLab'
+import { TractTraining } from './TractTraining'
 import { measureTimbre, TimbreSmoother } from '../utils/timbre'
 import { analyzeTract, articulation, TractTracker, VOWEL_REF } from '../utils/vocalTract'
 
@@ -65,6 +66,8 @@ export function VocalTractLive() {
 
   const start = () => { setError(null); setLive(null); setHist([]); setRunning(true) }
 
+  const [training, setTraining] = useState(false)
+
   // ── challenges ──
   const [missionId, setMissionId] = useState<string | null>(null)
   const [ms, setMs] = useState<MissionState | null>(null)
@@ -121,6 +124,8 @@ export function VocalTractLive() {
       </div>
       {error && <div className="kp-error">⚠ {error}</div>}
 
+      {!mission && <TractTraining live={live} running={running} onStart={start} onActive={setTraining} />}
+
       {mission && (
         <div className={`tm-card ${ms?.cleared ? 'cleared' : ms?.passing ? 'ok' : ''}`}>
           <div className="tm-head">
@@ -166,15 +171,15 @@ export function VocalTractLive() {
           <LarynxMeter value={live?.voiced ? lar : null} />
         </div>
       </div>
-      <TimbreLab live={live} running={running} onStart={start} />
-      {!mission && live?.voiced && <ul className="vt-tips">{tips.map((t, i) => <li key={i}>💡 {t}</li>)}{!tips.length && <li>✓ いい状態です</li>}</ul>}
+      {!training && <TimbreLab live={live} running={running} onStart={start} />}
+      {!mission && !training && live?.voiced && <ul className="vt-tips">{tips.map((t, i) => <li key={i}>💡 {t}</li>)}{!tips.length && <li>✓ いい状態です</li>}</ul>}
 
       <div className="vtl-row">
         <VowelChart live={live} target={target} />
         <History hist={hist} />
       </div>
 
-      <div className="tm-list">
+      {!training && <div className="tm-list">
         <div className="vt-sub-title">🎯 チャレンジ <small>クリア {MISSIONS.filter(m => cleared[m.id]).length} / {MISSIONS.length}</small></div>
         <div className="tm-grid">
           {MISSIONS.map(m => (
@@ -185,7 +190,7 @@ export function VocalTractLive() {
             </button>
           ))}
         </div>
-      </div>
+      </div>}
 
       <details className="vd-more">
         <summary>おすすめの使い方</summary>
