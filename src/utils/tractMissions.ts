@@ -41,6 +41,9 @@ const SHAPE: Record<string, Shape & { ok: (l: TractLive) => boolean }> = {
   オ: { open: 0.4, front: 0.1, round: 0.5, ok: l => l.front <= 0.35 },
 }
 
+/** Is the current shape a good enough version of vowel `v`? */
+export const vowelOk = (v: string, l: TractLive) => SHAPE[v].ok(l)
+
 /** The single most useful correction to get from the current shape to the target vowel. */
 export function shapeHint(target: string, l: TractLive): string {
   if (!l.voiced) return `「${target}」と声を出して伸ばしてください`
