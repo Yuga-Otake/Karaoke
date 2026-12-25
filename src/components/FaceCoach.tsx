@@ -51,10 +51,11 @@ function drawFace(g: CanvasRenderingContext2D, lm: Pt[], w: number, h: number, c
 
 type Shot = { url: string; label: string }
 
-export function FaceCoach({ active, getVoice, mouth = true }: {
+export function FaceCoach({ active, getVoice, mouth = true, onFrame }: {
   active: boolean                       // an exercise is running: record and judge
   getVoice: () => number | null         // the sung pitch right now (MIDI), null = silent
   mouth?: boolean                       // false for humming / lip trills
+  onFrame?: (f: FaceFrame) => void      // every analysed camera frame
 }) {
   const [on, setOn] = useState(() => { try { return localStorage.getItem(KEY) === '1' } catch { return false } })
   const [status, setStatus] = useState<'off' | 'loading' | 'ready' | 'error'>('off')
@@ -68,6 +69,8 @@ export function FaceCoach({ active, getVoice, mouth = true }: {
   const activeRef = useRef(active)
   const voiceRef = useRef(getVoice)
   voiceRef.current = getVoice
+  const frameCb = useRef(onFrame)
+  frameCb.current = onFrame
   type S = { url: string; m: number; t: number }
   const shotRef = useRef<{ rest?: S; lo?: S; hi?: S; firstVoice?: number }>({})
   const baseTilt = useRef<number[]>([])
@@ -111,6 +114,7 @@ export function FaceCoach({ active, getVoice, mouth = true }: {
           res.faceBlendshapes?.[0]?.categories.forEach(k => { blend[k.categoryName] = k.score })
           const midi = activeRef.current ? voiceRef.current() : null
           const f = measureFace(lm, blend, w, h, now / 1000, midi)
+          frameCb.current?.(f)
           if (g) drawFace(g, lm, w, h, midi !== null ? '#4ade80' : '#f472b6')
           if (activeRef.current) {
             frames.current.push(f)

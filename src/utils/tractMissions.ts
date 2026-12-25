@@ -1,12 +1,26 @@
 // Challenges for the live vocal-tract view: hold a target shape (or keep the larynx down while
 // the pitch climbs) long enough to clear it. Pure logic so it can be tested without a microphone.
 
+import type { LarynxNote } from './vocalTract'
+
+/** Tells the singer why the larynx is not being judged, and what to do about it. */
+export function noteText(n: LarynxNote | null | undefined): string {
+  switch (n) {
+    case 'vowel': return '喉仏は「アー」で判定します。「アー」で伸ばしてください'
+    case 'lips': return '口の形も動いたので、喉仏は判定できません。唇とあごはそのままで、喉の奥だけ動かして'
+    case 'high': return 'この高さでは喉仏を判定できません。もう少し低い音で'
+    case 'noF4': return '声の響きをうまく読み取れません。もう少ししっかりした声で「アー」'
+    default: return 'そのまま伸ばして…（出だしの喉仏の位置を測っています）'
+  }
+}
+
 export interface TractLive {
   voiced: boolean
   midi: number | null
   f1: number; f2: number; f3: number | undefined      // normalised to a 17 cm tract
   open: number; front: number; round: number
-  larynx: number | null       // % tract-length change vs the phrase start (− = larynx up)
+  larynx: number | null       // % change vs the phrase start (− = larynx up); null = cannot be judged
+  note?: LarynxNote | null    // why it cannot be judged
   vowel: string | null
 }
 
@@ -67,11 +81,11 @@ const vowelStep = (v: string, hold = 1.2, extra?: { check: (l: TractLive) => boo
 
 const sirenStep = (semis: number, limit: number): Step => ({
   target: `${semis}音上まで`, hold: 0.25,
-  check: (l, p) => l.voiced && !p.failed && p.rise >= semis,
+  check: (l, p) => l.voiced && !p.failed && l.larynx !== null && p.rise >= semis,
   hint: (l, p) => {
     if (p.failed) return '喉仏が上がってしまいました。一度声を止めて、低いところからもう一度'
-    if (!l.voiced) return '楽な低めの音で「ウー」と出してから、ゆっくり上げていきます'
-    if (l.larynx === null) return 'そのまま伸ばして…（出だしの喉仏の位置を測っています）'
+    if (!l.voiced) return '楽な低めの音で「アー」と出してから、ゆっくり上げていきます'
+    if (l.larynx === null) return noteText(l.note)
     const warn = l.larynx <= limit + 2 ? '⚠ 喉仏が上がりかけています。あごを引いて、喉の奥を広げたまま。' : ''
     return `${warn}今 ${Math.max(0, Math.round(p.rise))} / ${semis} 音上。喉仏を下げたまま、ゆっくり上へ`
   },
@@ -99,20 +113,20 @@ export const MISSIONS: Mission[] = [
   {
     id: 'yawn', title: 'あくびのど', icon: '🥱',
     why: '喉仏を少し下げた「あくびのど」は、高音でも詰まらない声の土台です。',
-    how: '普通に「アー」か「オー」を伸ばし始めてから、そのままあくびの始まりのように喉の奥を広げる。喉仏メーターが下がった状態を1秒キープ。',
+    how: '普通に「アー」を伸ばし始めてから、口の形はそのままで、あくびの始まりのように喉の奥を広げる。喉仏メーターが下がった状態を1秒キープ。',
     steps: [{
       target: '喉仏を下げる', hold: 1,
       check: l => l.voiced && (l.vowel === 'ア' || l.vowel === 'オ') && l.larynx !== null && l.larynx >= 3,
-      hint: l => !l.voiced ? '「アー」か「オー」で声を伸ばしてください'
-        : l.vowel !== 'ア' && l.vowel !== 'オ' ? '「アー」か「オー」で伸ばしてください'
-        : l.larynx === null ? 'そのまま伸ばして…（出だしの喉仏の位置を測っています）'
-        : '伸ばしたまま、あくびの始まりのように喉の奥を広げて（舌の付け根を下げる感じ）',
+      hint: l => !l.voiced ? '「アー」で声を伸ばしてください'
+        : l.vowel !== 'ア' && l.vowel !== 'オ' ? '「アー」で伸ばしてください'
+        : l.larynx === null ? noteText(l.note)
+        : '口の形はそのまま、あくびの始まりのように喉の奥を広げて（舌の付け根を下げる感じ）',
     }],
   },
   {
     id: 'siren5', title: '喉仏キープ・サイレン', icon: '🚨',
     why: '高い音で喉仏が上がると声が詰まります。喉仏を下げたまま音だけ上げる練習です。',
-    how: '「ウー」か「アー」で、楽な低い音からサイレンのようにゆっくり上げる。喉仏が上がらないまま5音上まで行けばクリア。',
+    how: '「アー」で口の形を変えずに、楽な低い音からサイレンのようにゆっくり上げる。喉仏が上がらないまま5音上まで行けばクリア。',
     steps: [sirenStep(5, -5)],
   },
   {
@@ -123,9 +137,15 @@ export const MISSIONS: Mission[] = [
   },
 ]
 
-const STORE = 'vt-tract-missions'
+const STORE = 'vt-tract-missions2', OLD_STORE = 'vt-tract-missions'
+const KEEP = ['vowels', 'open-a', 'round-o']      // cleared before the larynx could be told from the lips: only these still stand
 export function loadCleared(): Record<string, string> {
-  try { return JSON.parse(localStorage.getItem(STORE) || '{}') } catch { return {} }
+  try {
+    const cur = localStorage.getItem(STORE)
+    if (cur) return JSON.parse(cur)
+    const old = JSON.parse(localStorage.getItem(OLD_STORE) || '{}')
+    return Object.fromEntries(KEEP.filter(k => old[k]).map(k => [k, old[k]]))
+  } catch { return {} }
 }
 export function saveCleared(id: string) {
   const c = loadCleared(); c[id] = new Date().toISOString()
@@ -163,7 +183,7 @@ export class MissionRunner {
       this.silentFor = 0
       if (this.startMidis.length < 6) this.startMidis.push(live.midi)
       const s = [...this.startMidis].sort((a, b) => a - b)[this.startMidis.length >> 1]
-      this.rise = Math.max(this.rise, live.midi - s)
+      if (live.larynx !== null) this.rise = Math.max(this.rise, live.midi - s)   // only count notes where the larynx was checked
       if (live.larynx !== null && live.larynx <= -5) this.failed = true
     }
     const ctx: PhraseCtx = { rise: this.rise, failed: this.failed }

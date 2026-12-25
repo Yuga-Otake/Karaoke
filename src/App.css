@@ -2982,3 +2982,5 @@ button { font-family: inherit; cursor: pointer; }
 .tt-run-foot { display: flex; align-items: center; justify-content: space-between; font-size: 0.8rem; color: var(--muted); }
 .tt-run-foot .kp-stop-btn { padding: 0.3rem 0.7rem; font-size: 0.78rem; }
 .tt-trend { width: 100%; max-height: 60px; }
+.vs-title { font-size: 1.15rem !important; }
+a.kp-stop-btn { text-decoration: none; }
