@@ -1,20 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import type { TractLive } from '../utils/tractMissions'
 import {
-  Timbre, TimbreBase, TimbreRel, relTimbre, loadBase, saveBase, PRESETS, loadTimbreCleared, saveTimbreCleared,
+  Timbre, TimbreRel, VoiceProfile, relTimbre, relNote, condHint, PRESETS, loadTimbreCleared, saveTimbreCleared,
   BestVoice, loadBest, saveBest, compareBest,
 } from '../utils/timbre'
 
-export type LabLive = TractLive & { timbre: Timbre | null }
+export type LabLive = TractLive & { timbre: Timbre | null; raw: number[] }
 
 const HOLD = 2
 const med = (a: number[]) => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1] }
 
 /** Voice-colour lab: where the voice sits (dark⇔bright × ring), target colours and "my best voice". */
-export function TimbreLab({ live, running, onStart }: { live: LabLive | null; running: boolean; onStart: () => void }) {
-  const [base, setBase] = useState<TimbreBase | null>(loadBase)
-  const [calib, setCalib] = useState<number | null>(null)
-  const calibBuf = useRef<Timbre[]>([])
+export function TimbreLab({ live, running, onStart, profile, onMeasure }: { live: LabLive | null; running: boolean; onStart: () => void; profile: VoiceProfile | null; onMeasure: () => void }) {
   const [presetId, setPresetId] = useState<string | null>(null)
   const [held, setHeld] = useState(0)
   const [clearedNow, setClearedNow] = useState(false)
@@ -26,27 +23,15 @@ export function TimbreLab({ live, running, onStart }: { live: LabLive | null; ru
   const heldRef = useRef(0)
 
   const voiced = !!live?.voiced && !!live.timbre
-  const rel = voiced && base ? relTimbre(live!.timbre!, base) : null
+  const rel = voiced && profile ? relTimbre(live!.timbre!, profile, live!.vowel, live!.midi) : null
   const preset = PRESETS.find(p => p.id === presetId) ?? null
   const results = preset && rel && live ? preset.conds.map(c => c.test(rel, live)) : null
-  const passing = !!results && results.every(Boolean)
+  const passing = !!results && results.every(x => x === true)
 
   useEffect(() => {
     const now = performance.now()
     const dt = lastT.current ? Math.min(0.25, (now - lastT.current) / 1000) : 0
     lastT.current = now
-    // baseline: 2 s of the everyday voice
-    if (calib !== null && voiced) {
-      calibBuf.current.push(live!.timbre!)
-      const n = calibBuf.current.length
-      if (n >= 40) {
-        const b = calibBuf.current
-        const h = b.map(t => t.h1h2).filter((v): v is number => v !== null)
-        const nb = { ring: med(b.map(t => t.ring)), bright: med(b.map(t => t.bright)), h1h2: h.length ? med(h) : null }
-        saveBase(nb); setBase(nb); setCalib(null); calibBuf.current = []
-      } else setCalib(n / 40)
-      return
-    }
     if (rel && live) {
       setTrail(t => [...t.slice(-24), { x: rel.bright, y: rel.ring }])
       recent.current.push({ r: rel, f1: live.f1, f2: live.f2, vowel: live.vowel }); if (recent.current.length > 40) recent.current.shift()
@@ -58,7 +43,6 @@ export function TimbreLab({ live, running, onStart }: { live: LabLive | null; ru
     }
   }, [live])   // eslint-disable-line react-hooks/exhaustive-deps
 
-  const measure = () => { calibBuf.current = []; setCalib(0); if (!running) onStart() }
   const pick = (id: string) => { setPresetId(id === presetId ? null : id); heldRef.current = 0; setHeld(0); setClearedNow(false); if (!running) onStart() }
   const registerBest = () => {
     const r = recent.current
@@ -79,23 +63,20 @@ export function TimbreLab({ live, running, onStart }: { live: LabLive | null; ru
     <div className="tl">
       <div className="vt-sub-title">🎨 声色ラボ <small>のどの形を見ながら、声の色と響きを磨く</small></div>
 
-      {(!base || calib !== null) ? (
+      {!profile ? (
         <div className="tl-calib">
-          <div>声の色はマイクで大きく変わるので、まず<b>普段の声</b>を基準にします。楽な高さで、いつも通りに「アー」と2秒伸ばしてください。</div>
-          {calib !== null
-            ? <><div className="lp-bar-track tm-bar"><div className="lp-bar-fill" style={{ width: `${calib * 100}%`, background: 'var(--cyan)' }} /></div>
-                <div className="tm-hint">{running ? (voiced ? '🎤 そのまま伸ばして…' : '🎤「アー」と声を出してください') : '▶ スタートを押してください'}</div></>
-            : <button className="kp-start-btn" onClick={measure}>普段の声を測る</button>}
+          <div>声の色は<b>母音・高さ・マイク</b>でも変わります。先に普段の声を「ア・イ・ウ・エ・オ」×3つの高さで測っておくと、口の形を変えただけでは動かない、正確な判定になります（約1分）。</div>
+          <button className="kp-start-btn" onClick={onMeasure}>普段の声を測る</button>
         </div>
       ) : (
         <>
           <div className="tl-top">
             <TimbreMap rel={rel} trail={trail} zone={preset?.zone ?? null} best={best} />
             <div className="tl-bars">
-              <Bar label="響き" value={rel ? rel.ring : null} min={-12} max={16} fmt={v => `${v > 0 ? '+' : ''}${Math.round(v)}dB`} />
-              <Bar label="明るさ" value={rel ? rel.bright : null} min={-12} max={12} fmt={v => `${v > 0 ? '+' : ''}${Math.round(v)}dB`} />
-              <Bar label="息 ⇔ 芯" value={rel?.h1h2 ?? null} min={-8} max={18} invert fmt={v => v >= 8 ? '息まじり' : v <= -4 ? '押しつけ' : '芯あり'} />
-              <Bar label="澄み" value={rel?.hnr ?? null} min={0} max={30} fmt={v => v >= 18 ? '澄んでいる' : v >= 10 ? 'ややかすれ' : 'かすれ'} />
+              <Bar label="響き" value={rel ? rel.ring : null} min={-6} max={9} fmt={v => `${v > 0 ? '+' : ''}${Math.round(v)}dB`} />
+              <Bar label="明るさ" value={rel ? rel.bright : null} min={-8} max={8} fmt={v => `${v > 0 ? '+' : ''}${Math.round(v)}dB`} />
+              <Bar label="息 ⇔ 芯" value={rel?.h1h2 ?? null} min={-8} max={8} invert fmt={v => v >= 2.5 ? '息まじり' : v <= -7 ? '押しつけ' : v <= -1.5 ? '芯あり' : '普段どおり'} />
+              <Bar label="澄み" value={rel?.hnr ?? null} min={-12} max={12} fmt={v => v >= 2 ? '普段より澄む' : v >= -4 ? '普段どおり' : 'かすれ'} />
             </div>
           </div>
 
@@ -119,12 +100,12 @@ export function TimbreLab({ live, running, onStart }: { live: LabLive | null; ru
                   <div className="tl-sound">🎧 {preset.sound}</div>
                   <div className="tm-how">👉 {preset.how}</div>
                   <ul className="tl-conds">
-                    {preset.conds.map((c, i) => <li key={i} className={results ? (results[i] ? 'ok' : 'ng') : ''}>{results ? (results[i] ? '✓' : '✗') : '・'} {c.label}</li>)}
+                    {preset.conds.map((c, i) => <li key={i} className={results ? (results[i] ? 'ok' : results[i] === null ? '' : 'ng') : ''}>{results ? (results[i] ? '✓' : results[i] === null ? '？' : '✗') : '・'} {c.label}</li>)}
                   </ul>
                   <div className="lp-bar-track tm-bar"><div className="lp-bar-fill" style={{ width: `${Math.min(1, held / HOLD) * 100}%`, background: passing ? '#4ade80' : '#22e6ff' }} /></div>
                   <div className={`tm-hint ${passing ? 'ok' : ''}`}>
                     {!running ? '▶ スタートを押してください' : !voiced ? '声を出して伸ばしてください'
-                      : passing ? 'その声！ 2秒キープ' : preset.conds.find((c, i) => results && !results[i])?.hint}
+                      : passing ? 'その声！ 2秒キープ' : rel && live ? condHint(preset, rel, live) : relNote(profile, live!.vowel, live!.midi)}
                   </div>
                 </>
               )}
@@ -155,8 +136,8 @@ export function TimbreLab({ live, running, onStart }: { live: LabLive | null; ru
             {best && cmp && <div className="tm-hint">{cmp.score >= 80 ? '✓ マイベストにかなり近い声です！' : cmp.fix ? `👉 ${cmp.fix}` : 'もう少し！'}</div>}
             <div className="vt-legend">先生にほめられた声や、自分で「これだ」と思えた声を出しながら押すと、その声の特徴（響き・明るさ・口と舌の形・閉じ方）を保存します。あとで同じ母音で出して、どれだけ近いかを確認できます。</div>
             <div className="vt-routine-nav">
-              <button className="kp-start-btn" disabled={!voiced} onClick={registerBest}>{best ? '今の声で登録しなおす' : '今の声をマイベストに登録'}</button>
-              <button className="kp-stop-btn vt-ghost" onClick={measure}>普段の声を測り直す</button>
+              <button className="kp-start-btn" disabled={!rel} onClick={registerBest}>{best ? '今の声で登録しなおす' : '今の声をマイベストに登録'}</button>
+              <button className="kp-stop-btn vt-ghost" onClick={onMeasure}>普段の声を測り直す</button>
             </div>
           </div>
         </>
@@ -180,8 +161,8 @@ function Bar({ label, value, min, max, fmt, invert }: { label: string; value: nu
 
 /** Dark⇔bright (x) × ring (y), relative to the everyday voice (centre). */
 function TimbreMap({ rel, trail, zone, best }: { rel: TimbreRel | null; trail: { x: number; y: number }[]; zone: { bright: [number, number]; ring: [number, number] } | null; best: BestVoice | null }) {
-  const X = (b: number) => 10 + ((Math.max(-12, Math.min(12, b)) + 12) / 24) * 180
-  const Y = (r: number) => 112 - ((Math.max(-12, Math.min(16, r)) + 12) / 28) * 102
+  const X = (b: number) => 10 + ((Math.max(-8, Math.min(8, b)) + 8) / 16) * 180
+  const Y = (r: number) => 112 - ((Math.max(-6, Math.min(9, r)) + 6) / 15) * 102
   return (
     <svg viewBox="0 0 200 128" className="tl-map" aria-label="声色マップ">
       <rect x="4" y="4" width="192" height="114" rx="8" fill="#111827" stroke="#1e293b" />

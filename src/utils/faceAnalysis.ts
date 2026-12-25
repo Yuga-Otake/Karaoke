@@ -8,6 +8,7 @@ export interface FaceFrame {
   t: number
   midi: number | null
   open: number      // inner-lip gap ÷ eye-corner distance
+  width: number     // mouth width ÷ eye-corner distance
   ratio: number     // inner-lip gap ÷ mouth width (tall "o"/"a" > 0.4, spread smile < 0.25)
   tilt: number      // degrees, + = chin up / head tipped back
   scale: number     // eye-corner distance ÷ frame width (bigger = closer to the camera)
@@ -45,6 +46,7 @@ export function measureFace(lm: Pt[], blend: Record<string, number>, w: number, 
   return {
     t, midi,
     open: gap / ipd,
+    width: width / ipd,
     ratio: gap / width,
     tilt,
     scale: ipd / w,

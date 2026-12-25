@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { LabLive } from './TimbreLab'
-import { loadBase, loadBest, relTimbre } from '../utils/timbre'
+import { loadProfile, loadBest, relTimbre } from '../utils/timbre'
 import {
   DRILLS, DrillRunner, DrillState, TrainingData, daySeed, finishSession, lastScore, levelOf, loadTraining,
   saveTraining, todaysMenu, MAX_LEVEL,
@@ -22,14 +22,15 @@ export function TractTraining({ live, running, onStart, onActive }: {
   const [st, setSt] = useState<DrillState | null>(null)
   const runner = useRef<DrillRunner | null>(null)
   const liveRef = useRef(live); liveRef.current = live
-  const base = useRef(loadBase())
+  const base = useRef(loadProfile())
   const t0 = useRef(0)
 
   const seed = daySeed()
-  const hasBase = !!loadBase(), best = loadBest()
+  const hasBase = !!loadProfile(), best = loadBest()
   const preview = todaysMenu(seed, hasBase, !!best)
   const today = dayKey(new Date())
-  const todays = data.sessions.filter(s => dayKey(new Date(s.date)) === today)
+  const scored = data.sessions.filter(s => !s.old)
+  const todays = scored.filter(s => dayKey(new Date(s.date)) === today)
   const streak = (() => {
     const days = new Set(data.sessions.map(s => dayKey(new Date(s.date))))
     const d = new Date(); if (!days.has(dayKey(d))) d.setDate(d.getDate() - 1)
@@ -41,7 +42,7 @@ export function TractTraining({ live, running, onStart, onActive }: {
   useEffect(() => { onActive(active) }, [active])   // eslint-disable-line react-hooks/exhaustive-deps
 
   const begin = () => {
-    base.current = loadBase()
+    base.current = loadProfile()
     const m = todaysMenu(seed, !!base.current, !!loadBest())
     setMenu(m); setScores({}); setPhase({ k: 'intro', i: 0 }); t0.current = performance.now()
     if (!running) onStart()
@@ -52,7 +53,13 @@ export function TractTraining({ live, running, onStart, onActive }: {
     setSt(null); setPhase({ k: 'run', i })
     if (!running) onStart()
   }
+  /** Keep the score, unless the voice could hardly be measured. */
+  const record = (id: string, s: DrillState | null) => setScores(sc => {
+    const { [id]: _drop, ...rest } = sc
+    return s?.unjudged ? rest : { ...rest, [id]: s?.score ?? 0 }
+  })
   const finish = (sc: Record<string, number>) => {
+    if (!Object.keys(sc).length) { setPhase({ k: 'idle' }); return }      // everything skipped or unmeasurable
     const r = finishSession(data, sc)
     saveTraining(r.data); setData(r.data)
     const vals = Object.values(sc)
@@ -68,12 +75,12 @@ export function TractTraining({ live, running, onStart, onActive }: {
     const id = setInterval(() => {
       const now = performance.now(), dt = Math.min(0.25, (now - last) / 1000); last = now
       const l = liveRef.current
-      const rel = l?.voiced && l.timbre && base.current ? relTimbre(l.timbre, base.current) : null
+      const rel = l?.voiced && l.timbre && base.current ? relTimbre(l.timbre, base.current, l.vowel, l.midi) : null
       const s = runner.current!.update(l?.voiced ? l : null, rel, dt)
       setSt(s)
       if (s.done) {
         clearInterval(id)
-        setScores(sc => ({ ...sc, [menu[phase.i]]: s.score }))
+        record(menu[phase.i], s)
         setPhase({ k: 'result', i: phase.i })
       }
     }, 100)
@@ -81,7 +88,7 @@ export function TractTraining({ live, running, onStart, onActive }: {
   }, [phase, running])   // eslint-disable-line react-hooks/exhaustive-deps
 
   if (phase.k === 'idle') {
-    const recent = data.sessions.slice(-14)
+    const recent = scored.slice(-14)
     return (
       <div className="tm-card tt-card">
         <div className="tt-head">
@@ -101,7 +108,7 @@ export function TractTraining({ live, running, onStart, onActive }: {
             )
           })}
         </div>
-        {!hasBase && <div className="vt-legend">💡 下の「声色ラボ」で普段の声を測ると、響きや声色のメニューも加わります。</div>}
+        {!hasBase && <div className="vt-legend">💡 下の「声色ラボ」で普段の声を測ると、響きや声色のメニューも加わります。{data.sessions.some(s => s.old) && '採点を正確にしたので、声色と喉仏のレベルはLv1からやり直しです（連続日数はそのまま）。'}</div>}
         {recent.length > 1 && <Trend sessions={recent.map(s => s.total)} />}
         <button className="kp-start-btn tt-go" onClick={begin}>{todays.length ? `もう一度（今日 ${Math.max(...todays.map(s => s.total))}点）` : '▶ のどトレを始める'}</button>
         <div className="vt-legend">毎日メニューの一部と順番が入れ替わります。85点以上で次のレベルへ（最大Lv{MAX_LEVEL}）。</div>
@@ -111,7 +118,7 @@ export function TractTraining({ live, running, onStart, onActive }: {
 
   if (phase.k === 'done') {
     const total = data.sessions[data.sessions.length - 1]?.total ?? 0
-    const prev = data.sessions.length > 1 ? data.sessions[data.sessions.length - 2].total : null
+    const prev = scored.length > 1 ? scored[scored.length - 2].total : null
     return (
       <div className="tm-card tt-card cleared">
         <div className="tt-head"><span className="tt-title">🏁 今日ののどトレ 完了</span><span className="tt-meta">🔥 {streak}日連続</span></div>
@@ -119,7 +126,7 @@ export function TractTraining({ live, running, onStart, onActive }: {
         <div className="tt-menu">
           {menu.filter(id => id in scores).map(id => {
             const d = drill(id)
-            const prevS = (() => { for (let i = data.sessions.length - 2; i >= 0; i--) if (id in data.sessions[i].scores) return data.sessions[i].scores[id]; return null })()
+            const prevS = (() => { for (let i = scored.length - 2; i >= 0; i--) if (id in scored[i].scores) return scored[i].scores[id]; return null })()
             return (
               <div key={id} className="tt-item">
                 <span className="tt-item-icon">{d.icon}</span>
@@ -132,7 +139,7 @@ export function TractTraining({ live, running, onStart, onActive }: {
             )
           })}
         </div>
-        <Trend sessions={data.sessions.slice(-14).map(s => s.total)} />
+        <Trend sessions={scored.slice(-14).map(s => s.total)} />
         <div className="vt-routine-nav">
           <button className="kp-start-btn" onClick={() => setPhase({ k: 'idle' })}>OK</button>
           <button className="kp-stop-btn vt-ghost" onClick={begin}>↺ もう一度</button>
@@ -158,6 +165,18 @@ export function TractTraining({ live, running, onStart, onActive }: {
       <div className="vt-routine-nav">
         <button className="kp-start-btn" onClick={() => go(i)}>▶ スタート（{40}秒）</button>
         <button className="kp-stop-btn vt-ghost" onClick={() => next(i)}>スキップ</button>
+      </div>
+    </div>
+  )
+
+  if (phase.k === 'result' && !(id in scores)) return (
+    <div className="tm-card tt-card">
+      {head}
+      <div className="tm-hint">🤔 声を正しく測れなかったので、点は付けませんでした</div>
+      <div className="vt-legend">{id === 'yawn' || id === 'siren' ? '喉仏は「アー」で、口の形を変えずに出すと判定できます。「📷 カメラで顔もチェック」をオンにすると、唇が動いていないことを確かめられるので判定しやすくなります。' : '「普段の声」を測ったときと同じ母音・近い高さで出してみてください。'}</div>
+      <div className="vt-routine-nav">
+        <button className="kp-start-btn" onClick={() => go(i)}>↺ もう一度</button>
+        <button className="kp-stop-btn vt-ghost" onClick={() => next(i)}>点なしで次へ</button>
       </div>
     </div>
   )
@@ -191,7 +210,7 @@ export function TractTraining({ live, running, onStart, onActive }: {
       <div className={`tm-hint ${st?.passing ? 'ok' : ''}`}>{!running ? '▶ スタートを押してください' : st?.hint || '声を出してください'}</div>
       <div className="tt-run-foot">
         <span>スコア {st?.score ?? 0}</span>
-        <button className="kp-stop-btn vt-ghost" onClick={() => { runner.current = null; setScores(sc => ({ ...sc, [id]: st?.score ?? 0 })); setPhase({ k: 'result', i }) }}>ここで終える</button>
+        <button className="kp-stop-btn vt-ghost" onClick={() => { runner.current = null; record(id, st); setPhase({ k: 'result', i }) }}>ここで終える</button>
       </div>
     </div>
   )

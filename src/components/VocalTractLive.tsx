@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import { MISSIONS, MissionRunner, MissionState, TractLive, loadCleared, saveCleared } from '../utils/tractMissions'
+import { MISSIONS, MissionRunner, MissionState, loadCleared, noteText, saveCleared } from '../utils/tractMissions'
 import { openMic } from '../utils/audioUtils'
 import { PitchTracker } from '../utils/pitchTracker'
 import { midiName } from '../utils/vocalExercises'
 import { TimbreLab, LabLive } from './TimbreLab'
 import { TractTraining } from './TractTraining'
-import { measureTimbre, TimbreSmoother } from '../utils/timbre'
-import { analyzeTract, articulation, TractTracker, VOWEL_REF } from '../utils/vocalTract'
+import { loadProfile, measureTimbre, personalVowels, TimbreSmoother, VoiceProfile } from '../utils/timbre'
+import { FaceCoach } from './FaceCoach'
+import { VoiceProfileSetup } from './VoiceProfileSetup'
+import { VoiceSamples } from './VoiceSamples'
+import { analyzeTract, articulation, LipShape, TractTracker, VOWEL_REF } from '../utils/vocalTract'
 
 // Real-time "inside the throat" view: from the voice's resonances (formants) estimate the tongue,
 // jaw, lips and larynx height, and draw them as a side view of the head.
@@ -23,6 +26,13 @@ export function VocalTractLive() {
   const [live, setLive] = useState<Live | null>(null)
   const [hist, setHist] = useState<{ midi: number | null; lar: number | null }[]>([])
 
+  const [profile, setProfile] = useState<VoiceProfile | null>(loadProfile)
+  const [measuring, setMeasuring] = useState(false)      // measuring the everyday voice
+  const [sampling, setSampling] = useState(false)        // recording voice samples
+  const profileRef = useRef(profile); profileRef.current = profile
+  const micRef = useRef<{ ctx: AudioContext; stream: MediaStream } | null>(null)
+  const lipsRef = useRef<{ t: number; shape: LipShape } | null>(null)
+
   useEffect(() => {
     if (!running) return
     let stop = false, close: (() => void) | null = null
@@ -32,7 +42,7 @@ export function VocalTractLive() {
         setError('マイクにアクセスできません。ブラウザの権限を確認してください。'); setRunning(false); return
       }
       if (stop) { mic.close(); return }
-      close = mic.close
+      close = mic.close; micRef.current = mic
       const sr = mic.ctx.sampleRate
       const tracker = new PitchTracker(sr)
       const tract = new TractTracker()
@@ -47,12 +57,18 @@ export function VocalTractLive() {
         const voiced = fr.midi !== null
         const f0 = voiced ? 440 * Math.pow(2, (fr.midi! - 69) / 12) : 0
         const frame = voiced ? analyzeTract(buf, sr, f0) : null
-        const st = tract.push(frame, voiced, f0)
+        tract.personal = profileRef.current ? personalVowels(profileRef.current) : null
+        const lips = lipsRef.current && performance.now() - lipsRef.current.t < 300 ? lipsRef.current.shape : null
+        const st = tract.push(frame, voiced, f0, lips)
         let timbre = null
-        if (voiced) { mic.analyser.getFloatFrequencyData(spec); timbre = smooth.push(measureTimbre(spec, sr, mic.analyser.fftSize, f0, fr.ap)) } else smooth.push(null)
+        if (st && frame) {
+          mic.analyser.getFloatFrequencyData(spec)
+          const t = measureTimbre(spec, sr, mic.analyser.fftSize, f0, fr.ap, frame, st.raw)
+          if (t) timbre = smooth.push(t)
+        } else if (!voiced) smooth.push(null)
         if (st) {
           const ar = articulation(st.f[0], st.f[1], st.f[2])
-          setLive({ voiced: true, midi: fr.midi, f1: st.f[0], f2: st.f[1], f3: st.f[2], ...ar, larynx: st.larynx, vowel: st.vowel, timbre })
+          setLive({ voiced: true, midi: fr.midi, f1: st.f[0], f2: st.f[1], f3: st.f[2], ...ar, larynx: st.larynx, note: st.note, raw: st.raw, vowel: st.vowel, timbre })
           setHist(h => [...h.slice(-160), { midi: fr.midi, lar: st.larynx }])
         } else {
           setLive(l => l && { ...l, voiced: false, midi: null })
@@ -61,7 +77,7 @@ export function VocalTractLive() {
         await new Promise(r => setTimeout(r, TICK_MS))
       }
     })()
-    return () => { stop = true; close?.() }
+    return () => { stop = true; micRef.current = null; close?.() }
   }, [running])
 
   const start = () => { setError(null); setLive(null); setHist([]); setRunning(true) }
@@ -104,7 +120,7 @@ export function VocalTractLive() {
   const larUp = lar !== null && lar <= -5
   const tips: string[] = []
   if (live?.voiced) {
-    if (larUp) tips.push(`出だしより喉仏が上がっています（のどの長さが約${Math.round(-lar!)}%短く）。あくびの始まりのように喉の奥を広げ、あごを引いて。口を横に引いても短くなるので、口は縦に。`)
+    if (larUp) tips.push(`出だしより喉仏が上がっています。あくびの始まりのように喉の奥を広げ、あごを引いて。`)
     else if (lar !== null && lar <= -2.5) tips.push('喉仏が少し上がり気味です。息の流れで音を上げるイメージで。')
     if (live.vowel === 'ア' && live.open < 0.55) tips.push('「ア」にしては口の開きが小さめ。あごをストンと下げましょう。')
     if (live.vowel === 'オ' && live.round < 0.35) tips.push('「オ」は唇を少し丸く前へ。')
@@ -124,7 +140,7 @@ export function VocalTractLive() {
       </div>
       {error && <div className="kp-error">⚠ {error}</div>}
 
-      {!mission && <TractTraining live={live} running={running} onStart={start} onActive={setTraining} />}
+      {!mission && !measuring && !sampling && <TractTraining live={live} running={running} onStart={start} onActive={setTraining} />}
 
       {mission && (
         <div className={`tm-card ${ms?.cleared ? 'cleared' : ms?.passing ? 'ok' : ''}`}>
@@ -171,15 +187,18 @@ export function VocalTractLive() {
           <LarynxMeter value={live?.voiced ? lar : null} />
         </div>
       </div>
-      {!training && <TimbreLab live={live} running={running} onStart={start} />}
-      {!mission && !training && live?.voiced && <ul className="vt-tips">{tips.map((t, i) => <li key={i}>💡 {t}</li>)}{!tips.length && <li>✓ いい状態です</li>}</ul>}
+      {live?.voiced && lar === null && live.note !== 'ref' && <div className="vt-legend">喉仏：{noteText(live.note)}</div>}
+      <FaceCoach active={false} getVoice={() => null} onFrame={f => { lipsRef.current = { t: performance.now(), shape: { open: f.open, width: f.width } } }} />
+      {measuring && <VoiceProfileSetup live={live} running={running} onStart={start} mic={micRef} onDone={p => { if (p) setProfile(p); setMeasuring(false) }} />}
+      {!training && !measuring && !sampling && <TimbreLab live={live} running={running} onStart={start} profile={profile} onMeasure={() => { pick(null); setMeasuring(true) }} />}
+      {!mission && !training && !measuring && !sampling && live?.voiced && <ul className="vt-tips">{tips.map((t, i) => <li key={i}>💡 {t}</li>)}{!tips.length && <li>✓ いい状態です</li>}</ul>}
 
       <div className="vtl-row">
         <VowelChart live={live} target={target} />
         <History hist={hist} />
       </div>
 
-      {!training && <div className="tm-list">
+      {!training && !measuring && !sampling && <div className="tm-list">
         <div className="vt-sub-title">🎯 チャレンジ <small>クリア {MISSIONS.filter(m => cleared[m.id]).length} / {MISSIONS.length}</small></div>
         <div className="tm-grid">
           {MISSIONS.map(m => (
@@ -192,15 +211,17 @@ export function VocalTractLive() {
         </div>
       </div>}
 
+      {!training && !measuring && !mission && <VoiceSamples live={live} running={running} onStart={start} mic={micRef} profile={profile} onActive={setSampling} />}
+
       <details className="vd-more">
         <summary>おすすめの使い方</summary>
         <div className="vd-check">① <b>ア・イ・ウ・エ・オ</b>をゆっくり順番に。舌が前後、あごが上下に動くのを見ましょう。</div>
-        <div className="vd-check">② <b>サイレン</b>：「ウー」で低い音から高い音へゆっくり上げる。右の喉仏メーターと下のグラフの線が、高い音でも上がらなければ合格です。</div>
-        <div className="vd-check">③ <b>あくびのど</b>：あくびの始まりのように「ホー」。喉仏が下がる（メーターが下に動く）感覚をつかんだら、そのまま歌ってみましょう。</div>
+        <div className="vd-check">② <b>サイレン</b>：「アー」で口の形を変えずに、低い音から高い音へゆっくり上げる。右の喉仏メーターと下のグラフの線が、高い音でも上がらなければ合格です。</div>
+        <div className="vd-check">③ <b>あくびのど</b>：「アー」と伸ばしながら、口の形はそのままで、あくびの始まりのように喉の奥を広げる。喉仏が下がる（メーターが下に動く）感覚をつかんだら、そのまま歌ってみましょう。</div>
       </details>
       <div className="vt-legend">
         ✱ 声の響きからの推定図で、実際の形を撮影したものではありません。とても高い声（目安：女性のソプラノ域）や、息の多い声・ささやき声では精度が下がります。
-        喉仏は、声の出だし（同じ母音で伸ばし始めた最初の約1秒）と比べた「のどの長さ」の変化から推定します。母音を変えると基準をとり直します。口を横に引いても短く出ます。
+        喉仏は、声の出だし（同じ母音で伸ばし始めた最初の約1秒）と比べた響きの変化から推定します。音だけで唇の動きと見分けられるのは主に「ア」なので、それ以外や口の形が動いたときは「判定できません」と出ます。
       </div>
     </div>
   )

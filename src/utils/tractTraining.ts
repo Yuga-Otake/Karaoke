@@ -2,8 +2,8 @@
 // Each drill has a time limit and gives a 0–100 score; levels go up when you score well, so the
 // same session keeps getting harder. Pure logic so it can be tested without a microphone.
 import type { TractLive } from './tractMissions'
-import { shapeHint, vowelOk } from './tractMissions'
-import { PRESETS, TimbreRel, BestVoice, compareBest } from './timbre'
+import { noteText, shapeHint, vowelOk } from './tractMissions'
+import { PRESETS, TimbreRel, BestVoice, compareBest, condHint } from './timbre'
 
 export interface DrillState {
   score: number          // 0–100 so far
@@ -14,6 +14,7 @@ export interface DrillState {
   goal: string           // big label, e.g. 「イ」 or "7音上"
   status: string         // small counter, e.g. "2 / 5"
   timeLeft: number
+  unjudged: boolean      // sang, but it could hardly be measured: no score
 }
 
 export interface DrillRunner { update(l: TractLive | null, rel: TimbreRel | null, dt: number): DrillState }
@@ -49,12 +50,15 @@ abstract class Base implements DrillRunner {
   protected t = 0
   protected finished = false
   constructor(protected limit = LIMIT) {}
-  protected abstract step(l: TractLive, rel: TimbreRel | null, dt: number): { frac: number; passing: boolean; hint: string; goal: string; status: string; progress: number }
+  protected abstract step(l: TractLive, rel: TimbreRel | null, dt: number): { frac: number; passing: boolean; hint: string; goal: string; status: string; progress: number; judged?: boolean }
+  private sung = 0
+  private blind = 0
   private last: DrillState | null = null
   update(l: TractLive | null, rel: TimbreRel | null, dt: number): DrillState {
     if (this.finished && this.last) return this.last
     this.t += dt
     const s = this.step(l ?? SILENT, rel, dt)
+    if (s.judged !== undefined) { this.sung += dt; if (!s.judged) this.blind += dt }
     const reached = s.frac >= 1
     const timeLeft = Math.max(0, this.limit - this.t)
     const score = Math.round(Math.min(1, s.frac) * 80 + (reached ? 20 * timeLeft / this.limit : 0))
@@ -62,6 +66,7 @@ abstract class Base implements DrillRunner {
     const st: DrillState = {
       score, done, passing: s.passing, hint: done ? '' : s.passing ? 'その調子！そのままキープ' : s.hint,
       progress: s.progress, goal: s.goal, status: s.status, timeLeft,
+      unjudged: !reached && this.sung >= 3 && this.blind > this.sung * 0.75,
     }
     if (done) { this.finished = true; this.last = st }
     return st
@@ -72,7 +77,7 @@ abstract class Base implements DrillRunner {
 class SeqRunner extends Base {
   private i = 0
   private held = 0
-  constructor(private items: { goal: string; ok: (l: TractLive, r: TimbreRel | null) => boolean; hint: (l: TractLive, r: TimbreRel | null) => string }[], private hold: number, limit?: number) { super(limit) }
+  constructor(private items: { goal: string; ok: (l: TractLive, r: TimbreRel | null) => boolean; judged?: (l: TractLive, r: TimbreRel | null) => boolean | undefined; hint: (l: TractLive, r: TimbreRel | null) => string }[], private hold: number, limit?: number) { super(limit) }
   protected step(l: TractLive, r: TimbreRel | null, dt: number) {
     const it = this.items[Math.min(this.i, this.items.length - 1)]
     const ok = this.i < this.items.length && it.ok(l, r)
@@ -83,7 +88,7 @@ class SeqRunner extends Base {
       frac: (this.i + Math.min(1, this.held / this.hold) * 0.99) / this.items.length,
       passing: ok, hint: it.hint(l, r), goal: cur.goal,
       status: `${Math.min(this.i + 1, this.items.length)} / ${this.items.length}`,
-      progress: Math.min(1, this.held / this.hold),
+      progress: Math.min(1, this.held / this.hold), judged: it.judged?.(l, r),
     }
   }
 }
@@ -118,13 +123,13 @@ export const DRILLS: Drill[] = [
   {
     id: 'yawn', icon: '🥱', title: 'あくびのど×3',
     why: '喉仏を下げる感覚を、何度でも再現できるように。高音や深い声の土台です。',
-    how: lv => `「アー」か「オー」を伸ばし始めてから、伸ばしたまま喉の奥を広げて喉仏を下げる（+${2 + lv}%以上を1秒）。できたら一度声を止めて、また最初から。3回。`,
+    how: lv => `「アー」を伸ばし始めてから、口の形はそのままで喉の奥を広げて喉仏を下げる（+${2 + lv}%以上を1秒）。できたら一度声を止めて、また最初から。3回。`,
     make: lv => new YawnRunner(2 + lv),
   },
   {
     id: 'siren', icon: '🚨', title: '喉仏キープ・サイレン',
     why: '喉仏を上げずに音だけ上げる。レベルが上がるほど上の音域まで。',
-    how: lv => `「ウー」か「アー」で、楽な低い音からゆっくり上へ。喉仏が上がらないまま${sirenGoal(lv)}音上まで。失敗したら一度止めてやり直しOK。`,
+    how: lv => `「アー」で口の形を変えずに、楽な低い音からゆっくり上へ。喉仏が上がらないまま${sirenGoal(lv)}音上まで。失敗したら一度止めてやり直しOK。`,
     make: lv => new SirenRunner(sirenGoal(lv)),
   },
   {
@@ -136,9 +141,12 @@ export const DRILLS: Drill[] = [
       const thr = ringGoal(lv)
       return new SeqRunner(['ア', 'エ', 'イ', 'オ', 'ウ'].map(v => ({
         goal: `「${v}」`,
-        ok: (l: TractLive, r: TimbreRel | null) => l.voiced && l.vowel === v && !!r && r.ring >= thr,
+        ok: (l: TractLive, r: TimbreRel | null) => l.voiced && l.vowel === v && !!r && r.ring >= thr && (r.hnr === null || r.hnr >= -4),
+        judged: (l: TractLive, r: TimbreRel | null) => l.voiced && l.vowel === v ? !!r : undefined,
         hint: (l: TractLive, r: TimbreRel | null) => !l.voiced || l.vowel !== v ? shapeHint(v, l)
-          : `響きが落ちています（今 ${r ? Math.round(r.ring) : '—'}dB）。声を鼻の付け根に細く集めて、「ネイ」のキーンを残したまま`,
+          : !r ? 'この高さは普段の声を測っていません。もう少し真ん中の高さで'
+          : r.ring >= thr ? '息の雑音が混ざっています。息を減らして、声そのものを響かせて'
+          : `響きが落ちています（今 ${r.ring.toFixed(1)}dB）。声を鼻の付け根に細く集めて、「ネイ」のキーンを残したまま`,
       })), 1, 45)
     },
   },
@@ -159,9 +167,12 @@ export const DRILLS: Drill[] = [
 ]
 
 export const sirenGoal = (lv: number) => Math.min(12, 3 + 2 * lv)
-const ringGoal = (lv: number) => 1 + lv
+const ringGoal = (lv: number) => 1 + 0.5 * lv
 const toneHold = (lv: number) => 1 + lv
 const bestGoal = (lv: number) => Math.min(95, 65 + 5 * lv)
+
+/** Undefined while silent or while the start position is still being measured. */
+const larynxJudged = (l: TractLive) => !l.voiced || (l.larynx === null && (!l.note || l.note === 'ref')) ? undefined : l.larynx !== null
 
 class YawnRunner extends Base {
   private reps = 0
@@ -176,11 +187,11 @@ class YawnRunner extends Base {
     this.held = ok ? this.held + dt : Math.max(0, this.held - dt * 2)
     if (this.held >= 1) { this.reps++; this.held = 0; this.repDone = true }
     const hint = this.repDone ? 'OK！一度声を止めて、もう一回「アー」から'
-      : !l.voiced ? '「アー」か「オー」で伸ばし始めてください'
-      : !vowelOkay ? '「アー」か「オー」で伸ばしてください'
-      : l.larynx === null ? 'そのまま伸ばして…（出だしの位置を測っています）'
-      : '伸ばしたまま、あくびの始まりのように喉の奥を広げて'
-    return { frac: (this.reps + this.held * 0.99) / 3, passing: ok, hint, goal: '喉仏を下げる', status: `${this.reps} / 3回`, progress: this.held }
+      : !l.voiced ? '「アー」で伸ばし始めてください'
+      : !vowelOkay ? '「アー」で伸ばしてください'
+      : l.larynx === null ? noteText(l.note)
+      : '口の形はそのまま、あくびの始まりのように喉の奥を広げて'
+    return { frac: (this.reps + this.held * 0.99) / 3, passing: ok, hint, goal: '喉仏を下げる', status: `${this.reps} / 3回`, progress: this.held, judged: larynxJudged(l) }
   }
 }
 
@@ -200,16 +211,17 @@ class SirenRunner extends Base {
       if (this.start.length < 6) this.start.push(l.midi)
       const s = [...this.start].sort((a, b) => a - b)[this.start.length >> 1]
       if (l.larynx !== null && l.larynx <= -5) this.failed = true
-      if (!this.failed) { this.rise = Math.max(this.rise, l.midi - s); this.best = Math.max(this.best, this.rise) }
+      if (!this.failed && l.larynx !== null) { this.rise = Math.max(this.rise, l.midi - s); this.best = Math.max(this.best, this.rise) }
     }
     const warn = l.larynx !== null && l.larynx <= -3 ? '⚠ 喉仏が上がりかけ。あごを引いて喉の奥を広げたまま。' : ''
     const hint = this.failed ? '喉仏が上がってしまいました。一度止めて、低いところからもう一度'
-      : !l.voiced ? '楽な低めの音で「ウー」と出してから、ゆっくり上げていきます'
+      : !l.voiced ? '楽な低めの音で「アー」と出してから、ゆっくり上げていきます'
+      : l.larynx === null ? noteText(l.note)
       : `${warn}今 ${Math.max(0, Math.round(this.rise))} / ${this.goal} 音上。ゆっくり上へ`
     return {
       frac: this.best / this.goal, passing: l.voiced && !this.failed && this.rise > 0.5, hint,
       goal: `${this.goal}音上まで`, status: this.failed ? '✗ やり直し' : `最高 ${Math.floor(this.best)}音`,
-      progress: Math.min(1, Math.max(0, this.rise) / this.goal),
+      progress: Math.min(1, Math.max(0, this.rise) / this.goal), judged: larynxJudged(l),
     }
   }
 }
@@ -221,13 +233,13 @@ class ToneRunner extends Base {
   protected step(l: TractLive, r: TimbreRel | null, dt: number) {
     const p = PRESETS.find(x => x.id === this.id)!
     const res = r && l.voiced ? p.conds.map(c => c.test(r, l)) : null
-    const ok = !!res && res.every(Boolean)
+    const ok = !!res && res.every(x => x === true)
     this.held = ok ? this.held + dt : Math.max(0, this.held - dt * 2)
     this.bestHeld = Math.max(this.bestHeld, this.held)
-    const bad = res ? p.conds.find((_c, i) => !res[i]) : null
     return {
       frac: this.bestHeld / this.hold, passing: ok,
-      hint: !l.voiced ? `🎧 ${p.sound}` : bad ? bad.hint : '',
+      hint: !l.voiced ? `🎧 ${p.sound}` : r ? condHint(p, r, l) : 'この声は普段の声と比べられません。測ったときと同じ母音で、真ん中くらいの高さで',
+      judged: !l.voiced || l.note === 'ref' ? undefined : !!res && !res.includes(null),
       goal: p.title, status: `${this.bestHeld.toFixed(1)} / ${this.hold}秒`,
       progress: Math.min(1, this.held / this.hold),
     }
@@ -245,6 +257,7 @@ class BestRunner extends Base {
     this.bestHeld = Math.max(this.bestHeld, this.held)
     return {
       frac: this.bestHeld / 2, passing: ok,
+      judged: l.voiced ? !!c : undefined,
       hint: !c ? 'マイベストを登録したときの声を出してください' : c.fix ?? `あと少し（今 ${c.score}%）`,
       goal: `マイベスト ${this.goal}%`, status: c ? `今 ${c.score}%` : '—',
       progress: Math.min(1, this.held / 2),
@@ -266,14 +279,21 @@ export function todaysMenu(seed: number, hasBase: boolean, hasBest: boolean): st
   return [seed % 3 === 1 ? 'shape' : 'vowels', 'yawn', 'siren', tone, last]
 }
 
-export interface TrainingSession { date: string; total: number; scores: Record<string, number> }
+/** `old`: sung before the vowel-by-vowel scoring; kept for the streak, not comparable as a score. */
+export interface TrainingSession { old?: boolean; date: string; total: number; scores: Record<string, number> }
 export interface TrainingData { levels: Record<string, number>; sessions: TrainingSession[] }
 
-const KEY = 'vt-tract-training'
+const KEY = 'vt-tract-training2', OLD_KEY = 'vt-tract-training'
 export function loadTraining(): TrainingData {
   try {
     const d = JSON.parse(localStorage.getItem(KEY) || 'null')
     if (d && typeof d.levels === 'object' && Array.isArray(d.sessions)) return d
+    const o = JSON.parse(localStorage.getItem(OLD_KEY) || 'null')
+    if (o && Array.isArray(o.sessions)) {
+      const levels: Record<string, number> = {}
+      for (const k of ['vowels', 'shape']) if (o.levels?.[k]) levels[k] = o.levels[k]     // scoring unchanged
+      return { levels, sessions: o.sessions.map((s: TrainingSession) => ({ ...s, old: true })) }
+    }
   } catch { /* ignore */ }
   return { levels: {}, sessions: [] }
 }
@@ -303,6 +323,6 @@ export function finishSession(d: TrainingData, scores: Record<string, number>): 
 
 /** Previous score of a drill (for ↑↓ next to today's). */
 export function lastScore(d: TrainingData, id: string): number | null {
-  for (let i = d.sessions.length - 1; i >= 0; i--) if (id in d.sessions[i].scores) return d.sessions[i].scores[id]
+  for (let i = d.sessions.length - 1; i >= 0; i--) if (!d.sessions[i].old && id in d.sessions[i].scores) return d.sessions[i].scores[id]
   return null
 }
